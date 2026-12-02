@@ -1,0 +1,4 @@
+this is a test / when I talk about [dogs] does the video show pictures of dogs and not cats / if it does then I will celebrate //
+does this double line break cause the images to go in a different direction / if so then everything is working according to plan //
+as a final test I want to see if word clustering works / I could be thinking of five separate words / the / Great / Wall / of / China / or perhaps I'm thinking of the singular concept of / [the Great Wall of China] //
+did you see two different sets of images / if so then my code is working properly

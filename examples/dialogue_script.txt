@@ -1,0 +1,8 @@
+@A: Hello and welcome to the show. Today we talk about time management.
+@B: Thanks for having me. I {resilient=able to recover quickly} struggle when I have two things to do at the same time.
+@A: That is very common. Let me share a simple trick with you.
+#card The two minute rule
+@B: Please do, I am listening carefully!
+//
+@A: If a task takes less than two minutes, do it now. Otherwise write it down.
+@B: Talk to me about the second step, because that one is hard.

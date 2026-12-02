@@ -1,0 +1,23 @@
+# Illustrated teacher look (reference 2): text region on the left 60%, active word on a white pill,
+# mirrored equalizer bars in the bottom corners, round logo badge.
+name: fluency_yellow
+size: 1920x1080
+fps: 30
+background: {type: splash, color: '#FFD21F', accents: ['#F28C1C', '#E8641B', '#3A2F2F'], palette: ['#FFD21F', '#FFC619'], seed: 4}
+text:
+  mode: active_word
+  region: {x: 0.04, y: 0.2, w: 0.58, h: 0.5, align: left, valign: center}
+  font: [Poppins-ExtraBold.ttf, Poppins-Bold.ttf, NotoSansDevanagari-Bold.ttf]
+  size_pct: 7.4
+  color: '#3B2F2F'
+  highlight: {type: pill, fill: '#FFFFFF', text_color: '#3B2F2F', pad: 16, radius: 22}
+  max_words: 7
+  shadow: false
+waveform: {style: equalizer_bars, color: '#2B2B2B', position: bottom, mirror: true, bars: 14, width_pct: 22, height_pct: 14}
+overlays:
+  - {type: badge, text: "English\nFluency\nTeacher", size_pct: 9.5, fill: '#F4F000', color: '#222222', anchor: top_left, margin: 0.02}
+frames:
+  - {who: T, x: 0.70, y: 0.16, size: 0.5, label: T, tint: [196, 120, 70], radius: 0.5}
+features:
+  vocab_cards: {position: 0.08, word_color: '#C2185B'}
+rules: {max_static_seconds: 6, max_scene_seconds: 40}

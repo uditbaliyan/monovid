@@ -1,0 +1,19 @@
+# Bilingual sentence cards (reference 3): Hindi on top, English below in a red slab serif, faint watermark.
+# Needs translations (mvp plan ... --translations tr.json). Generate a skeleton with `mvp sentences script.txt`.
+name: hindi_english_card
+size: 1920x1080
+background: {type: solid, color: '#FFFFFF'}
+text:
+  mode: bilingual_card
+  region: {x: 0.08, y: 0.2, w: 0.84, h: 0.55, align: center, valign: center}
+  font: [NotoSansDevanagari-Bold.ttf, Poppins-Bold.ttf]
+  size_pct: 8.5
+  lead: 0.1
+  shadow: false
+  card_gap: 0.9
+  lines:
+    - {lang: tr, color: '#111111', size_pct: 8.5, font: [NotoSansDevanagari-Bold.ttf, Poppins-Bold.ttf]}
+    - {lang: en, color: '#E11D48', size_pct: 8.5, font: [RobotoSlab-Bold.ttf, LiberationSerif-Bold.ttf, DejaVuSerif-Bold.ttf]}
+overlays:
+  - {type: watermark, text: '@YourChannel', size_pct: 11, opacity: 0.10, angle: 18, color: '#7a5a3a', x: 0.5, y: 0.62}
+rules: {still_gap: 4.0}

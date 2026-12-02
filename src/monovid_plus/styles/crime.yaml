@@ -1,0 +1,22 @@
+# Crime / documents: typewriter text on a cold grey backdrop, title cards for key facts.
+name: crime
+size: 1920x1080
+background: {type: gradient, color: '#1d232b', color2: '#0f1318', angle: 100, palette: ['#1d232b', '#232a33', '#171c22']}
+text:
+  mode: typewriter
+  region: {x: 0.1, y: 0.25, w: 0.8, h: 0.5, align: left}
+  font: [DejaVuSansMono-Bold.ttf, LiberationMono-Bold.ttf]
+  size_pct: 5.0
+  color: '#e8e4da'
+  max_words: 12
+  page_by_sentence: true
+  cursor: true
+  shadow: true
+features:
+  title_cards: {fill: '#0a0d10dd', color: '#f2efe6', size_pct: 9, hold: 3.0}
+fx:
+  - {type: grade, saturation: 0.7, contrast: 1.08}
+  - {type: tint, rgb: [-0.08, 0.0, 0.1]}
+  - {type: vignette, strength: 0.5}
+  - {type: grain, amount: 6}
+rules: {still_gap: 5.0, max_scene_seconds: 45}

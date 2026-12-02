@@ -1,0 +1,23 @@
+# Horror: dark vignetted gradient, sparse flickering lines, grain, desaturation, silence stays dark.
+name: horror
+size: 1920x1080
+background: {type: gradient, color: '#1f242b', color2: '#33191f', angle: 90, palette: ['#1f242b', '#2a1a1f']}
+text:
+  mode: fade_flicker
+  region: {x: 0.12, y: 0.3, w: 0.76, h: 0.4, align: center}
+  font: [LiberationSerif-Bold.ttf, DejaVuSerif-Bold.ttf]
+  size_pct: 6.2
+  color: '#d8d2c8'
+  max_words: 9
+  hold: 1.4
+  fade_in: 0.6
+  fade_out: 0.8
+  flicker: 0.07
+  seed: 13
+  shadow: true
+fx:
+  - {type: grade, saturation: 0.55, contrast: 1.0, brightness: 0.0}
+  - {type: vignette, strength: 0.8}
+  - {type: grain, amount: 14}
+  - {type: flicker, amount: 0.05, probability: 0.06}
+rules: {still_gap: 6.0, max_scene_seconds: 60}

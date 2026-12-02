@@ -1,0 +1,18 @@
+# Two-person dialogue as a chat: bubbles per speaker, typing dots before each message.
+# Script: lines starting with @A: / @B: set the speaker.
+name: dialogue_chat
+size: 1920x1080
+background: {type: gradient, color: '#14202b', color2: '#0d141b', angle: 90}
+frames:
+  - {who: A, x: 0.02, y: 0.04, size: 0.16, label: A, tint: [168, 74, 60]}
+  - {who: B, x: 0.90, y: 0.04, size: 0.16, label: B, tint: [64, 96, 128]}
+text:
+  mode: chat
+  region: {x: 0.14, y: 0.08, w: 0.72, h: 0.86}
+  font: [Poppins-Bold.ttf, Inter-Bold.otf, NotoSansDevanagari-Bold.ttf]
+  size_pct: 4.2
+  bubble_width: 0.7
+  max_message_words: 22
+  typing_time: 0.7
+  chat: {left_color: '#2A3A48', right_color: '#1F7A5C', text_color: '#FFFFFF'}
+rules: {scene_on_speaker: true, still_gap: 4.0}

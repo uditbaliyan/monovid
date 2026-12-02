@@ -1,0 +1,15 @@
+name: karaoke_kids
+size: 1920x1080
+background: {type: gradient, color: '#6a11cb', color2: '#2575fc', angle: 60, palette: ['#6a11cb', '#0f9b8e', '#e83e8c']}
+text:
+  mode: karaoke
+  region: {x: 0.08, y: 0.3, w: 0.84, h: 0.4, align: center}
+  font: [Poppins-ExtraBold.ttf, Poppins-Bold.ttf]
+  size_pct: 8
+  color: '#FFFFFF'
+  dim_color: '#FFFFFF66'
+  highlight: {type: color, color: '#FFE45E'}
+  max_words: 6
+  stroke: 4
+waveform: {style: equalizer_bars, color: '#FFFFFF', position: bottom, mirror: true, bars: 12, width_pct: 24, height_pct: 12}
+rules: {max_scene_seconds: 20}

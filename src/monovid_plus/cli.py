@@ -1,0 +1,210 @@
+"""mvp - monovid+ command line  (named `mvp` because `mv` is the Unix move command)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .align import AlignmentError, align_script
+from .data import Plan, WordsFile
+from .parser2 import parse_script
+from .planner import make_plan, sentences_of
+from .style import list_styles
+
+
+def _log(*a):
+    print("[mvp]", *a, flush=True)
+
+
+def _progress(k, n, el):
+    eta = el / max(k, 1) * (n - k)
+    print(f"\r[mvp] frame {k}/{n}  {k / max(el, 1e-6):.1f} fps  eta {eta / 60:.1f} min   ", end="", flush=True)
+
+
+def _align_args(p):
+    p.add_argument("--aligner", default="vad", choices=["vad", "even", "mfa", "whisper", "gentle"],
+                   help="vad = offline, no install (default); mfa/whisper/gentle = more precise")
+    p.add_argument("--mfa-cmd", default="mfa")
+    p.add_argument("--mfa-args", default="")
+    p.add_argument("--whisper-model", default="base")
+    p.add_argument("--gentle-url", default="http://localhost:8765")
+    p.add_argument("--chunk-seconds", type=float, default=150.0)
+    p.add_argument("--min-coverage", type=float, default=0.90)
+    p.add_argument("--cache-dir", default=".monovid_cache")
+    p.add_argument("--force", action="store_true", help="ignore cached words.json")
+
+
+def _do_align(a, parsed, audio, out_json):
+    kw = {}
+    if a.aligner == "mfa":
+        kw = dict(mfa_cmd=a.mfa_cmd, mfa_args=a.mfa_args)
+    elif a.aligner == "whisper":
+        kw = dict(whisper_model=a.whisper_model)
+    elif a.aligner == "gentle":
+        kw = dict(gentle_url=a.gentle_url)
+    return align_script(parsed, audio, aligner=a.aligner, out_json=out_json, cache_dir=a.cache_dir,
+                        chunk_seconds=a.chunk_seconds, min_coverage=a.min_coverage, force=a.force, log=_log, **kw)
+
+
+def _plan_args(p):
+    p.add_argument("--style", default="podcast_green", help="built-in name or path to a .yaml (see `mvp styles`)")
+    p.add_argument("--translations", help="JSON: list in sentence order, or dict by sentence index/text")
+    p.add_argument("--wordlist", help="JSON {word: meaning} for automatic vocabulary cards")
+    p.add_argument("--size", help="override WxH")
+    p.add_argument("--fps", type=int)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="mvp", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("styles", help="list built-in style packs")
+    p = sub.add_parser("parse", help="show words, speakers, vocabulary, cards")
+    p.add_argument("script")
+    p = sub.add_parser("sentences", help="write a translations.json skeleton for a script")
+    p.add_argument("script")
+    p.add_argument("-o", "--output", default="translations.json")
+
+    p = sub.add_parser("align", help="script + audio -> words.json (cached)")
+    p.add_argument("script"); p.add_argument("audio")
+    p.add_argument("-o", "--output", default="words.json")
+    _align_args(p)
+
+    p = sub.add_parser("plan", help="words.json -> scene_plan.json (editable)")
+    p.add_argument("words")
+    p.add_argument("-o", "--output", default="scene_plan.json")
+    _plan_args(p)
+
+    p = sub.add_parser("preview", help="render ONE frame as PNG")
+    p.add_argument("plan"); p.add_argument("--at", type=float, default=1.0)
+    p.add_argument("-o", "--output", default="preview.png")
+    p.add_argument("--cache-dir", default=".monovid_cache")
+
+    p = sub.add_parser("render", help="scene_plan.json -> mp4")
+    p.add_argument("plan"); p.add_argument("-o", "--output", default="video.mp4")
+    p.add_argument("--audio"); p.add_argument("--start", type=float, default=0.0); p.add_argument("--end", type=float)
+    p.add_argument("--crf", type=int, default=20); p.add_argument("--preset", default="medium")
+    p.add_argument("--workers", type=int, help="parallel frame workers (default: CPU cores - 1, max 6)")
+    p.add_argument("--cache-dir", default=".monovid_cache")
+
+    p = sub.add_parser("report", help="pre-publish engagement report (.md or .html)")
+    p.add_argument("plan"); p.add_argument("-o", "--output")
+    p.add_argument("--wordlist", help="text file of known words (one per line / space separated)")
+    p.add_argument("--cache-dir", default=".monovid_cache")
+
+    p = sub.add_parser("thumb", help="rule-based thumbnail from a style pack")
+    p.add_argument("--style", default="story"); p.add_argument("--title", required=True)
+    p.add_argument("--text", default=""); p.add_argument("--tag", default="")
+    p.add_argument("--portrait"); p.add_argument("--duration", default="")
+    p.add_argument("-o", "--output", default="thumb.png")
+
+    p = sub.add_parser("retention", help="map a YouTube retention export onto scenes")
+    p.add_argument("plan"); p.add_argument("curve"); p.add_argument("-o", "--output")
+
+    p = sub.add_parser("build", help="everything: align + plan + render + report")
+    p.add_argument("script"); p.add_argument("audio")
+    p.add_argument("-o", "--output", default="video.mp4")
+    p.add_argument("--no-render", action="store_true")
+    p.add_argument("--workers", type=int, help="parallel frame workers (default: CPU cores - 1, max 6)")
+    p.add_argument("--preview-only", action="store_true", help="write preview.png instead of the video")
+    p.add_argument("--wordlist-known", help="known-words text file for the report")
+    _align_args(p); _plan_args(p)
+
+    a = ap.parse_args(argv)
+    try:
+        return _run(a)
+    except (AlignmentError, FileNotFoundError, ValueError, RuntimeError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
+def _run(a) -> int:
+    if a.cmd == "styles":
+        print("\n".join(list_styles()))
+    elif a.cmd == "parse":
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        print(f"{len(ps.words)} words, {ps.paragraph[-1] + 1 if ps.words else 0} paragraphs, {ps.sentence[-1] + 1 if ps.words else 0} sentences")
+        print("speakers:", sorted({s for s in ps.speaker if s}) or "-")
+        print("vocab:", {ps.words[k]: v for k, v in ps.vocab.items()} or "-")
+        print("title cards:", [c["text"] for c in ps.cards] or "-", "| style switches:", ps.style_switches or "-")
+        print("intended pauses:", ps.pauses or "-")
+    elif a.cmd == "sentences":
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        class W:  # minimal stand-in so sentences_of can be reused
+            def __init__(s, i): s.index, s.text, s.start, s.end, s.sentence = i, ps.words[i], 0, 0, ps.sentence[i]
+        sents = sentences_of([W(i) for i in range(len(ps.words))])
+        Path(a.output).write_text(json.dumps({s["text"]: "" for s in sents}, ensure_ascii=False, indent=1), encoding="utf-8")
+        _log(f"{len(sents)} sentences -> {a.output} (fill in the translations, keep the keys)")
+    elif a.cmd == "align":
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        _do_align(a, ps, a.audio, a.output)
+        _log(f"-> {a.output}")
+    elif a.cmd == "plan":
+        plan = make_plan(WordsFile.load(a.words), a.style, translations=a.translations, wordlist=a.wordlist,
+                         size=a.size, fps=a.fps)
+        plan.save(a.output)
+        _log(f"{len(plan.scenes)} scenes, {len(plan.cards)} cards -> {a.output}")
+        for w in plan.warnings:
+            _log("warning:", w)
+    elif a.cmd == "preview":
+        from .render import preview
+        preview(Plan.load(a.plan), a.at, a.output, cache_dir=a.cache_dir)
+        _log(f"frame at {a.at}s -> {a.output}")
+    elif a.cmd == "render":
+        from .render import render_video
+        render_video(Plan.load(a.plan), a.output, audio=a.audio, start=a.start, end=a.end, workers=a.workers, crf=a.crf, preset=a.preset,
+                     cache_dir=a.cache_dir, progress=_progress)
+        print()
+        _log(f"done -> {a.output}")
+    elif a.cmd == "report":
+        from .render import load_env
+        from . import report as rp
+        plan = Plan.load(a.plan)
+        R = rp.analyse(plan, load_env(plan, a.cache_dir), a.wordlist)
+        if a.output:
+            Path(a.output).write_text(rp.to_html(R) if a.output.endswith(".html") else rp.to_markdown(R), encoding="utf-8")
+            _log(f"{R.summary['flags']} flags -> {a.output}")
+        else:
+            print(rp.to_markdown(R))
+    elif a.cmd == "thumb":
+        from .thumbs import make_thumbnail
+        make_thumbnail(a.style, a.title, a.output, text=a.text, tag=a.tag, portrait_path=a.portrait, duration=a.duration)
+        _log(f"-> {a.output}")
+    elif a.cmd == "retention":
+        from . import retention as rt
+        plan = Plan.load(a.plan)
+        md = rt.to_markdown(rt.map_to_scenes(plan, rt.load_curve(a.curve)), plan.duration)
+        if a.output:
+            Path(a.output).write_text(md, encoding="utf-8")
+        else:
+            print(md)
+    elif a.cmd == "build":
+        out = Path(a.output)
+        stem = out.with_suffix("")
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        if not ps.words:
+            raise ValueError("script is empty")
+        wf = _do_align(a, ps, a.audio, str(stem) + "_words.json")
+        plan = make_plan(wf, a.style, translations=a.translations, wordlist=a.wordlist, size=a.size, fps=a.fps,
+                         audio=str(Path(a.audio).resolve()))
+        plan.save(str(stem) + "_plan.json")
+        for w in plan.warnings:
+            _log("warning:", w)
+        from .render import load_env, preview, render_video
+        from . import report as rp
+        env = load_env(plan, a.cache_dir)
+        R = rp.analyse(plan, env, a.wordlist_known)
+        Path(str(stem) + "_report.md").write_text(rp.to_markdown(R), encoding="utf-8")
+        _log(f"report: {sum(f.severity == 'warn' for f in R.flags)} warnings -> {stem}_report.md")
+        if a.preview_only:
+            preview(plan, min(2.0, plan.duration / 2), str(stem) + "_preview.png", env)
+        elif not a.no_render:
+            render_video(plan, out, env=env, workers=a.workers, progress=_progress)
+            print()
+            _log(f"done -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

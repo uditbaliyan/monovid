@@ -1,0 +1,24 @@
+# Read-along story narration: parchment, scrolling teleprompter with the current line highlighted.
+name: story
+size: 1920x1080
+background: {type: parchment, palette: ['#e9d9b5', '#e4d2aa']}
+text:
+  mode: teleprompter
+  region: {x: 0.2, y: 0.08, w: 0.6, h: 0.84, align: left}
+  font: [RobotoSlab-Bold.ttf, LiberationSerif-Bold.ttf, DejaVuSerif-Bold.ttf]
+  size_pct: 5.6
+  color: '#2a1d12'
+  dim_color: '#2a1d1255'
+  future_color: '#2a1d12aa'
+  highlight: {type: pill, fill: '#F6C453', text_color: '#2a1d12', pad: 8, radius: 12}
+  focus: 0.42
+  lead: 0.15
+  shadow: false
+features:
+  title_cards: {fill: '#2a1d12ee', color: '#F3E3BE', size_pct: 8}
+thumbnail:
+  background: {type: parchment}
+  title_font: [RobotoSlab-Bold.ttf, LiberationSerif-Bold.ttf, DejaVuSerif-Bold.ttf]
+  tag_fill: '#C62828'
+  text_color: '#2a1d12'
+rules: {max_scene_seconds: 90}

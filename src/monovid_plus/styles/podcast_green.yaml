@@ -1,0 +1,29 @@
+# Two-host podcast look (reference 1): dark green, host frames with speaker glow, dots+bars waveform,
+# balanced two-line caption, logo + subscribe button.
+name: podcast_green
+size: 1920x1080
+fps: 30
+background: {type: solid, color: '#0B3B2E'}
+frames_glow: '#FFD84D'
+frames:
+  - {who: A, x: 0.02, y: 0.04, size: 0.25, label: A, tint: [168, 74, 60]}
+  - {who: B, x: 0.855, y: 0.04, size: 0.25, label: B, tint: [64, 96, 128]}
+overlays:
+  - {type: text, text: "ENGLISH ACADEMY+\nPodcast", size_pct: 5.6, color: '#FFFFFF', x: 0.5, y: 0.10,
+     font: [Poppins-Bold.ttf, DejaVuSerif-Bold.ttf]}
+  - {type: button, text: SUBSCRIBE, size_pct: 1.7, x: 0.5, y: 0.215, fill: '#E11D2E', color: '#FFFFFF'}
+waveform: {style: dots_bars, color: '#FFFFFF', position: 0.55, x: 0.5, width_pct: 17, height_pct: 11, bars: 44}
+text:
+  mode: phrase
+  region: {x: 0.08, y: 0.66, w: 0.84, h: 0.28, align: center, valign: center}
+  font: [Poppins-Bold.ttf, Inter-Bold.otf, NotoSansDevanagari-Bold.ttf]
+  size_pct: 7.6
+  color: '#FFFFFF'
+  max_words: 8
+  break_gap: 0.5
+  stroke: 0
+  line_spacing: 1.08
+  shadow: false
+features:
+  vocab_cards: {position: 0.30, fill: '#FFFFFF', word_color: '#0B3B2E', text_color: '#222222', min_gap: 8}
+rules: {max_static_seconds: 6, scene_on_speaker: false, still_gap: 3.0}

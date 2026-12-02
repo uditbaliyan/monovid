@@ -1,0 +1,16 @@
+# Vertical 9:16 for Shorts: one big word at a time with a quick scale-in, bottom UI zone kept clear.
+name: shorts_pop
+size: 1080x1920
+background: {type: gradient, color: '#2b1055', color2: '#7597de', angle: 70, palette: ['#2b1055', '#0f4c5c', '#5c1a4a']}
+text:
+  mode: word_pop
+  region: {x: 0.06, y: 0.28, w: 0.88, h: 0.34, align: center}
+  font: [Poppins-ExtraBold.ttf, Poppins-Bold.ttf, NotoSansDevanagari-Bold.ttf]
+  size_pct: 7.0
+  pop_scale: 1.6
+  color: '#FFFFFF'
+  highlight: {type: color, color: '#FFE45E'}
+  stroke: 6
+  shadow: true
+waveform: {style: line, color: '#FFFFFF', position: 0.72, width_pct: 70, height_pct: 6}
+rules: {max_scene_seconds: 8, still_gap: 2.0}
