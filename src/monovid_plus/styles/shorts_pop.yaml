@@ -6,7 +6,7 @@ text:
   mode: word_pop
   region: {x: 0.06, y: 0.28, w: 0.88, h: 0.34, align: center}
   font: [Poppins-ExtraBold.ttf, Poppins-Bold.ttf, NotoSansDevanagari-Bold.ttf]
-  size_pct: 7.0
+  size_pct: 9.5
   pop_scale: 1.6
   color: '#FFFFFF'
   highlight: {type: color, color: '#FFE45E'}

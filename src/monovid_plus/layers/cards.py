@@ -25,11 +25,11 @@ class CardLayer:
         self.v_word = color(v.get("word_color", "#C2185B"))
         self.v_text = color(v.get("text_color", "#222222"))
         self.v_y = float(v.get("position", 0.10))
-        self.v_size = float(v.get("size_pct", 4.6)) / 100 * H
+        self.v_size = float(v.get("size_pct", 4.6)) / 100 * min(W, H)
         t = style.get("features.title_cards", {}) or {}
         self.t_fill = color(t.get("fill", "#000000cc"))
         self.t_col = color(t.get("color", "#FFFFFF"))
-        self.t_size = float(t.get("size_pct", 9)) / 100 * H
+        self.t_size = float(t.get("size_pct", 9)) / 100 * min(W, H)
 
     def _active(self, t: float) -> Optional[int]:
         i = bisect_right(self.starts, t) - 1
@@ -100,7 +100,7 @@ class TranslationLine:
         self.cfg, self.W, self.H = cfg, W, H
         self.stack = FontStack(cfg.get("font") or style.get("text.font") or ["DejaVuSans-Bold.ttf"], style.font_dirs())
         self.col = color(cfg.get("color", "#FFD84D"))
-        self.size = int(float(cfg.get("size_pct", 4.2)) / 100 * H)
+        self.size = int(float(cfg.get("size_pct", 4.2)) / 100 * min(W, H))
         self.y = float(cfg.get("position", 0.88))
         self.sent = {s["index"]: s for s in sentences}
         self.words = words

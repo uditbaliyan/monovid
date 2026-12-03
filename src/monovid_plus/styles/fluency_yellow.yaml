@@ -6,6 +6,7 @@ fps: 30
 background: {type: splash, color: '#FFD21F', accents: ['#F28C1C', '#E8641B', '#3A2F2F'], palette: ['#FFD21F', '#FFC619'], seed: 4}
 text:
   mode: active_word
+  entrance: pop
   region: {x: 0.04, y: 0.2, w: 0.58, h: 0.5, align: left, valign: center}
   font: [Poppins-ExtraBold.ttf, Poppins-Bold.ttf, NotoSansDevanagari-Bold.ttf]
   size_pct: 7.4

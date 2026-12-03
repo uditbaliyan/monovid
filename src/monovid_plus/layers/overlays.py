@@ -48,6 +48,8 @@ def make_overlay(cfg: dict, style: Style, W: int, H: int) -> Item:
         im = Image.open(style.file(cfg["file"])).convert("RGBA")
         w = int(cfg.get("w_pct", 12) / 100 * W)
         im = im.resize((w, int(im.height * w / im.width)), Image.LANCZOS)
+        if float(cfg.get("opacity", 1.0)) < 1.0:                       # logo / watermark opacity
+            im.putalpha(im.getchannel("A").point(lambda v: int(v * float(cfg["opacity"]))))
     elif typ == "badge":                       # round logo badge with text
         d_ = int(cfg.get("size_pct", 9) / 100 * H)
         im = Image.new("RGBA", (d_, d_), (0, 0, 0, 0))

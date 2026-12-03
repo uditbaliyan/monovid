@@ -6,7 +6,7 @@ import numpy as np
 SR = 16000
 
 
-def make_speech(words, path, seed=0, lead=0.4):
+def make_speech(words, path, seed=0, lead=0.4, sentence_gap=0.55, para_gap=None, paragraphs=None):
     rng = np.random.default_rng(seed)
     t, truth, chunks = lead, [], [np.zeros(int(lead * SR), dtype=np.float32)]
     for w in words:
@@ -20,7 +20,7 @@ def make_speech(words, path, seed=0, lead=0.4):
         chunks.append((0.35 * sig / np.abs(sig).max()).astype(np.float32))
         truth.append((t, t + dur))
         t += dur
-        gap = 0.55 if w[-1] in ".?!" else 0.22 if w[-1] in ",;:" else 0.04
+        gap = sentence_gap if w[-1] in ".?!" else 0.22 if w[-1] in ",;:" else 0.04
         chunks.append((0.002 * rng.standard_normal(int(gap * SR))).astype(np.float32))
         t += gap
     chunks.append(np.zeros(int(0.5 * SR), dtype=np.float32))

@@ -15,6 +15,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 from ..fonts import FontStack
 from ..style import Style, color
+from .grouping import PRESETS as GROUP_PRESETS
 from .layout import (Block, add_shadow, build_pages, draw_word, ease_out, fit_block, layout_words, word_box)
 
 MARGIN = 28
@@ -68,10 +69,11 @@ class Mode:
         self.rh = int(rg.get("h", 0.50) * ctx.H)
         self.align = rg.get("align", "center")
         self.valign = rg.get("valign", "center")
-        self.size = int(self.o("size_pct", 7.0) / 100 * ctx.H)
+        self.unit = min(ctx.W, ctx.H) / 1080          # sizes scale with the SHORTER side (portrait == landscape look)
+        self.size = int(self.o("size_pct", 7.0) / 100 * min(ctx.W, ctx.H))
         self.col = self.s.color("text.color", "#ffffff")
         self.dim = self.s.color("text.dim_color", "#ffffff88")
-        self.stroke = int(self.o("stroke", 0) * ctx.H / 1080)
+        self.stroke = int(self.o("stroke", 0) * self.unit)
         self.stroke_col = self.s.color("text.stroke_color", "#000000")
         self.shadow = self.o("shadow", True)
         self.line_spacing = float(self.o("line_spacing", 1.22))
@@ -84,8 +86,8 @@ class Mode:
         self.hl_col = color(hl.get("color", "#FFD84D"))
         self.hl_fill = color(hl.get("fill", "#FFFFFF"))
         self.hl_text = color(hl["text_color"]) if "text_color" in hl else None
-        self.hl_pad = float(hl.get("pad", 12)) * ctx.H / 1080
-        self.hl_radius = float(hl.get("radius", 16)) * ctx.H / 1080
+        self.hl_pad = float(hl.get("pad", 12)) * self.unit
+        self.hl_radius = float(hl.get("radius", 16)) * self.unit
         self.fade_in = float(self.o("fade_in", 0.08))
         self._cache: "OrderedDict" = OrderedDict()
 
@@ -169,10 +171,13 @@ class PageMode(Mode):
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        pd = {"max_words": 6, "break_gap": 0.6, "by_sentence": True, **self.page_defaults}
+        pd = {"max_words": 6, "break_gap": 0.6, "by_sentence": True, "max_chars": None, "max_duration": 6.0,
+              **self.page_defaults, **GROUP_PRESETS.get(self.o("grouping"), {})}      # text.grouping: phrase|sentence|short_form|word
         self.pages = build_pages(
             ctx.words, int(self.o("max_words", pd["max_words"])), float(self.o("break_gap", pd["break_gap"])),
-            bool(self.o("page_by_sentence", pd["by_sentence"])), by_speaker=True, by_paragraph=True)
+            bool(self.o("page_by_sentence", pd["by_sentence"])), by_speaker=True, by_paragraph=True,
+            max_chars=self.o("max_chars", pd["max_chars"]), max_duration=self.o("max_duration", pd["max_duration"]))
+        self.max_lines = int(self.o("max_lines", 3))
         self.pstarts = [ctx.words[a].start for a, _ in self.pages]
         self.word_page = {}
         for pi, (a, b) in enumerate(self.pages):
@@ -187,12 +192,64 @@ class PageMode(Mode):
         a, b = self.pages[pi]
         return self.memo(("blk", pi), lambda: fit_block(
             [(i, self.words[i].text) for i in range(a, b)], self.c.stack, self.size, self.rw, self.rh,
-            align=self.align, line_spacing=self.line_spacing, balance=self.balance))
+            max_lines=self.max_lines, align=self.align, line_spacing=self.line_spacing, balance=self.balance))
 
     def fade_step(self, t: float, pi: int) -> int:
         if self.fade_in <= 0:
             return 4
         return int(min(max((t - (self.pstarts[pi] - self.lead)) / self.fade_in, 0), 1) * 4)
+
+    # ---- page animation: entrance (fade | slide_up | pop | none) and optional linger + exit fade
+    def _anim(self, t: float, pi: int):
+        """-> (alpha, dy_px, scale) or None when the page is hidden. Never changes which word is active."""
+        a, b = self.pages[pi]
+        g0, g1 = self.words[a].start - self.lead, self.words[b - 1].end
+        if pi == 0 and t < g0:
+            return 1.0, 0.0, 1.0                         # first page is on screen from frame 0 (hook)
+        kind = str(self.o("entrance", "fade"))
+        dur = max(g1 - g0, 1e-3)
+        d_in = 0.0 if kind == "none" else min(float(self.o("entrance_duration", self.fade_in if kind == "fade" else 0.18)),
+                                               0.35 * dur)
+        alpha, dy, sc = 1.0, 0.0, 1.0
+        if d_in > 0 and t < g0 + d_in:
+            p = min(max((t - g0) / d_in, 0.0), 1.0)
+            p = 1 - (1 - p) ** 2
+            alpha = p
+            if not self.o("reduced_motion", False):
+                if kind == "slide_up":
+                    dy = (1 - p) * float(self.o("slide_distance", 0.035)) * min(self.c.W, self.c.H)
+                elif kind == "pop":
+                    ps = float(self.o("pop_start_scale", 0.9))
+                    sc, alpha = ps + (1 - ps) * p, min(1.0, p * 1.6)
+        linger = self.o("linger", None)
+        if linger is not None:                           # text leaves after `linger`, never later than the next page
+            ex = float(self.o("exit_duration", 0.25))
+            nxt = self.pstarts[pi + 1] if pi + 1 < len(self.pages) else float("inf")
+            vis_end = min(g1 + float(linger) + ex, nxt)
+            if t >= vis_end:
+                return None
+            out_start = vis_end - min(ex, max(vis_end - g1, 1e-3))
+            if t > out_start:
+                alpha *= 1 - (t - out_start) / max(vis_end - out_start, 1e-3)
+        return alpha, dy, sc
+
+    def anim_key(self, t: float, pi: int):
+        st = self._anim(t, pi)
+        if st is None:
+            return None
+        return (int(st[0] * 8), round(st[1]), round(st[2] * 32))
+
+    def animate(self, layer, q):
+        """Apply a quantised animation state to a cached (RGBA, (x, y)) layer."""
+        im, (x, y) = layer
+        qa, qdy, qs = q
+        if qs != 32:
+            w, h = im.size
+            nw, nh = max(1, round(w * qs / 32)), max(1, round(h * qs / 32))
+            im, x, y = im.resize((nw, nh), Image.BILINEAR), x + (w - nw) // 2, y + (h - nh) // 2
+        if qa < 8:
+            im = scale_alpha(im, qa / 8)
+        return im, (x, y + qdy)
 
 
 class PhraseMode(PageMode):
@@ -200,31 +257,30 @@ class PhraseMode(PageMode):
 
     def key(self, t):
         pi = self.page_at(t)
-        return (pi, self.fade_step(t, pi))
+        q = self.anim_key(t, pi)
+        return None if q is None else (pi, q)
 
     def draw(self, t):
         pi = self.page_at(t)
-        fs = self.fade_step(t, pi)
+        q = self.anim_key(t, pi)
+        if q is None:
+            return None
 
         def mk():
             blk = self.block(pi)
             im, d = self.new_layer()
             self.draw_block(d, blk, self.y0(blk.height), lambda i: self.col)
-            return self.finish(scale_alpha(im, 0.25 + 0.75 * fs / 4) if fs < 4 else im)
-        return self.memo(("p", pi, fs), mk)
+            return self.finish(im)
+        return self.animate(self.memo(("p", pi), mk), q)
 
 
 class CardMode(PhraseMode):
     name = "card"
-    page_defaults = {"max_words": 40, "by_sentence": True, "break_gap": 5.0}
+    page_defaults = {"max_words": 40, "by_sentence": True, "break_gap": 5.0, "max_duration": None}
 
 
 class ActiveWordMode(PageMode):
     name = "active_word"
-
-    def key(self, t):
-        pi = self.page_at(t)
-        return (pi, self._act(t, pi), self.fade_step(t, pi))
 
     def _act(self, t, pi):
         """Active word, or -1 while the page is already showing but its first word has not started."""
@@ -232,16 +288,24 @@ class ActiveWordMode(PageMode):
         raw = self.cur(t)
         return raw if a <= raw < b else (b - 1 if raw >= b else -1)
 
+    def key(self, t):
+        pi = self.page_at(t)
+        q = self.anim_key(t, pi)
+        return None if q is None else (pi, self._act(t, pi), q)
+
     def draw(self, t):
         pi = self.page_at(t)
-        act, fs = self._act(t, pi), self.fade_step(t, pi)
+        q = self.anim_key(t, pi)
+        if q is None:
+            return None
+        act = self._act(t, pi)
 
         def mk():
             blk = self.block(pi)
             im, d = self.new_layer()
             self.draw_block(d, blk, self.y0(blk.height), self.active_fill(act), pill_idx=act)
-            return self.finish(scale_alpha(im, 0.25 + 0.75 * fs / 4) if fs < 4 else im)
-        return self.memo(("a", pi, act, fs), mk)
+            return self.finish(im)
+        return self.animate(self.memo(("a", pi, act), mk), q)
 
 
 class KaraokeMode(PageMode):
@@ -527,7 +591,7 @@ class BilingualCardMode(Mode):
             gap = self.size * float(self.o("card_gap", 0.55))
             for cfg, txt in texts:
                 stack = FontStack(cfg["font"], self.s.font_dirs()) if cfg.get("font") else self.c.stack
-                sz = int(cfg.get("size_pct", self.o("size_pct", 7.0)) / 100 * self.c.H)
+                sz = int(cfg.get("size_pct", self.o("size_pct", 7.0)) / 100 * min(self.c.W, self.c.H))
                 blk = fit_block([(k, w) for k, w in enumerate(txt.split())], stack, sz, self.rw, self.rh / 2,
                                 align="center", line_spacing=self.line_spacing)
                 blocks.append((cfg, blk))
@@ -567,7 +631,7 @@ class ChatMode(Mode):
                 self.msgs.append({"a": a, "b": i, "speaker": spk, "side": order.index(spk) % 2})
                 a = i
         self.mstarts = [words[m["a"]].start for m in self.msgs]
-        self.bsize = int(self.o("bubble_size_pct", self.o("size_pct", 4.2)) / 100 * ctx.H)
+        self.bsize = int(self.o("bubble_size_pct", self.o("size_pct", 4.2)) / 100 * min(ctx.W, ctx.H))
         self.bw = int(self.rw * float(self.o("bubble_width", 0.66)))
         self.pad = int(self.bsize * 0.55)
         self.typing = float(self.o("typing_time", 0.7))

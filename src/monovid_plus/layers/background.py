@@ -56,6 +56,8 @@ class BackgroundLayer:
         self.type = cfg.get("type", "solid")
         self.fade = float(cfg.get("fade", 0.6))
         self.kb = float(cfg.get("ken_burns", 0.0))
+        self.breathe = float(cfg.get("breathe", 0.0))               # slow brightness 'breathing' (cheap motion)
+        self.breathe_period = float(cfg.get("breathe_period", 9.0))
         self.variants: List[Image.Image] = []
         pal = [color(c) for c in (cfg.get("palette") or [cfg.get("color", "#0B3B2E")])]
         c2 = color(cfg.get("color2", "#000000"))
@@ -96,10 +98,16 @@ class BackgroundLayer:
             return v.crop((x, y, x + self.W, y + self.H))
         return v
 
+    def _lvl(self, t: float) -> int:
+        """Quantised brightness level (512 = unchanged); coarse steps keep frame reuse working."""
+        if self.breathe <= 0:
+            return 512
+        return int(round((1 + self.breathe * math.sin(2 * math.pi * t / self.breathe_period)) * 512))
+
     def key(self, bg_index: int, since: float, prev: Optional[int], t: float):
         f = self._f(since, prev, bg_index)
         return (bg_index % self.n, (prev or 0) % self.n if f < 1 else None, int(f * 8),
-                int(t * 30) if (self.type == "image" and self.kb > 0) else 0)
+                int(t * 30) if (self.type == "image" and self.kb > 0) else 0, self._lvl(t))
 
     def _f(self, since, prev, idx):
         if prev is None or prev % self.n == idx % self.n or self.fade <= 0:
@@ -107,6 +115,14 @@ class BackgroundLayer:
         return min(max(since / self.fade, 0.0), 1.0)
 
     def at(self, bg_index: int, since: float, prev: Optional[int], t: float) -> Image.Image:
+        img = self._at(bg_index, since, prev, t)
+        lvl = self._lvl(t)
+        if lvl != 512:
+            g = lvl / 512
+            img = img.point([min(255, int(v * g + 0.5)) for v in range(256)] * 3)
+        return img
+
+    def _at(self, bg_index: int, since: float, prev: Optional[int], t: float) -> Image.Image:
         f = self._f(since, prev, bg_index)
         cur = self._one(bg_index, t)
         if f >= 1.0:

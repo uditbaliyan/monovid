@@ -6,9 +6,10 @@ at a computed x with a shared baseline, so highlight boxes line up exactly with 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Sequence, Tuple
+from functools import lru_cache
+from typing import List, Optional, Sequence, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from ..fonts import FontStack
 
@@ -38,6 +39,8 @@ class Block:
     size: int
     ascent: int
     descent: int
+    ink_asc: float = 0.0       # real glyph ink above / below the baseline (tight highlight boxes)
+    ink_desc: float = 0.0
 
     def find(self, idx: int):
         for ln in self.lines:
@@ -62,18 +65,59 @@ def _greedy(widths: Sequence[float], space: float, max_w: float) -> List[List[in
     return lines
 
 
+def _balanced_dp(widths: Sequence[float], space: float, n_lines: int, max_w: float):
+    """Exactly n_lines contiguous lines minimising squared deviation from the mean line width."""
+    m = len(widths)
+    if n_lines > m:
+        return None
+    pre = [0.0]
+    for w in widths:
+        pre.append(pre[-1] + w)
+    lw = lambda i, j: pre[j] - pre[i] + space * (j - i - 1)
+    target = lw(0, m) / n_lines
+    INF = float("inf")
+    dp = [[INF] * (m + 1) for _ in range(n_lines + 1)]
+    back = [[0] * (m + 1) for _ in range(n_lines + 1)]
+    dp[0][0] = 0.0
+    for l in range(1, n_lines + 1):
+        for j in range(l, m + 1):
+            for i in range(l - 1, j):
+                w = lw(i, j)
+                if w > max_w + 1e-6 or dp[l - 1][i] == INF:
+                    continue
+                c = dp[l - 1][i] + (w - target) ** 2
+                if c < dp[l][j]:
+                    dp[l][j], back[l][j] = c, i
+    if dp[n_lines][m] == INF:
+        return None
+    spans, j = [], m
+    for l in range(n_lines, 0, -1):
+        i = back[l][j]
+        spans.append(list(range(i, j)))
+        j = i
+    return spans[::-1]
+
+
 def wrap_balanced(widths: Sequence[float], space: float, max_w: float, balance: bool = True) -> List[List[int]]:
     lines = _greedy(widths, space, max_w)
-    if not balance or len(lines) < 2:
+    if not balance or len(lines) < 2 or len(widths) > 60:
         return lines
-    lo, hi = max(widths), max_w
-    for _ in range(18):                      # narrowest width that keeps the same number of lines
-        mid = (lo + hi) / 2
-        if len(_greedy(widths, space, mid)) <= len(lines):
-            hi = mid
-        else:
-            lo = mid
-    return _greedy(widths, space, hi)
+    return _balanced_dp(widths, space, len(lines), max_w) or lines
+
+
+@lru_cache(maxsize=512)
+def _ink(path: str, size: int):
+    f = ImageFont.truetype(path, size)
+    return float(-f.getbbox("\u00c1Hdlfbk", anchor="ls")[1]), float(f.getbbox("gjpqy,", anchor="ls")[3])
+
+
+def ink_extent(font) -> Tuple[float, float]:
+    """(ascent, descent) of real glyph ink for typical Latin text, from the font itself."""
+    try:
+        return _ink(font.path, font.size)
+    except Exception:
+        a, d = font.getmetrics()
+        return float(a), float(d)
 
 
 def layout_words(words: Sequence[Tuple[int, str]], stack: FontStack, size: int, region_w: float,
@@ -100,17 +144,19 @@ def layout_words(words: Sequence[Tuple[int, str]], stack: FontStack, size: int, 
         top = y + extra
         lines.append(Line(items, lw, top + (lh - (asc + desc)) / 2 + asc, top))
         y = top + lh
-    return Block(lines, region_w, y, int(size), asc, desc)
+    ia, idd = ink_extent(prim)
+    return Block(lines, region_w, y, int(size), asc, desc, ia, idd)
 
 
-def fit_block(words, stack, size, region_w, region_h, min_size=14, **kw) -> Block:
-    """Shrink the font until the block fits the region height."""
+def fit_block(words, stack, size, region_w, region_h, min_size=14, max_lines: Optional[int] = None, **kw) -> Block:
+    """Largest font size (<= size) whose block fits the region height and the line limit; never clips."""
     s = size
     while True:
         b = layout_words(words, stack, int(s), region_w, **kw)
-        if b.height <= region_h or s <= min_size:
+        widest = max((ln.width for ln in b.lines), default=0.0)          # a single long word can exceed the region
+        if (b.height <= region_h and widest <= region_w + 0.5 and (not max_lines or len(b.lines) <= max_lines)) or s <= min_size:
             return b
-        s *= 0.92
+        s *= 0.94
 
 
 # ---------------------------------------------------------------- drawing helpers
@@ -134,9 +180,12 @@ def add_shadow(layer: Image.Image, radius: float = 6, offset=(0, 4), opacity: fl
 
 
 def word_box(line: Line, it: Placed, block: Block, pad: float = 10) -> Tuple[float, float, float, float]:
-    """Highlight box for a word: exact horizontal extent, full ascent..descent vertically."""
-    return (it.x - pad, line.baseline - block.ascent - pad * 0.35,
-            it.x + it.w + pad, line.baseline + block.descent + pad * 0.35)
+    """Highlight box: exact horizontal extent; vertical extent = real glyph ink for Latin text,
+    full font metrics for scripts with tall marks (Devanagari, Arabic ...)."""
+    latin = all(ord(c) < 0x250 for c in it.text)
+    asc = (block.ink_asc or block.ascent) if latin else block.ascent
+    desc = (block.ink_desc or block.descent) if latin else block.descent
+    return (it.x - pad, line.baseline - asc - pad * 0.35, it.x + it.w + pad, line.baseline + desc + pad * 0.35)
 
 
 def ease_out(x: float) -> float:
@@ -144,29 +193,4 @@ def ease_out(x: float) -> float:
     return 1 - (1 - x) ** 3
 
 
-# ---------------------------------------------------------------- pages
-def build_pages(words, max_words: int = 6, break_gap: float = 0.6, by_sentence: bool = True,
-                by_speaker: bool = True, by_paragraph: bool = True, min_words: int = 2) -> List[Tuple[int, int]]:
-    """Group words into pages: break at sentence ends, long gaps, speaker/paragraph changes or max_words.
-    A 1-word leftover page is merged into its predecessor when they share a sentence."""
-    pages, a, n = [], 0, len(words)
-    for i in range(1, n + 1):
-        cut = i == n
-        if not cut:
-            prev, cur, size = words[i - 1], words[i], i - a
-            cut = (size >= max_words
-                   or (by_sentence and cur.sentence != prev.sentence and size >= min_words)
-                   or (cur.start - prev.end > break_gap and size >= min_words)
-                   or (by_speaker and cur.speaker != prev.speaker)
-                   or (by_paragraph and cur.paragraph != prev.paragraph))
-        if cut:
-            pages.append((a, i))
-            a = i
-    out: List[Tuple[int, int]] = []
-    for p in pages:
-        if (out and p[1] - p[0] < min_words and words[p[0]].sentence == words[out[-1][0]].sentence
-                and words[p[0]].speaker == words[out[-1][0]].speaker and p[1] - out[-1][0] <= max_words + 2):
-            out[-1] = (out[-1][0], p[1])
-        else:
-            out.append(p)
-    return out
+from .grouping import build_pages  # noqa: E402,F401  (scored grouping; kept importable from here)

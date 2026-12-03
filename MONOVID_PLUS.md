@@ -16,15 +16,18 @@ mvp build script.txt voice.wav --style fluency_yellow -o video.mp4
 | command | what it does |
 |---|---|
 | `mvp parse script.txt` | show words, speakers, vocab, cards, pauses found in the script |
-| `mvp align script.txt voice.wav` | writes `words.json` (cached; re-runs skip alignment). `--aligner vad\|mfa\|whisper\|gentle\|even` |
+| `mvp align script.txt voice.wav` | writes `words.json` (cached; re-runs skip alignment). `--aligner vad\|mfa\|whisper\|gentle\|even`, or `--textgrid file.TextGrid` to import an MFA result made elsewhere (`--textgrid-tier`, `--time-offset`; `pip install praatio`) |
 | `mvp plan words.json --style X` | writes an **editable** `scene_plan.json` (scenes, cards, sentences, warnings) |
 | `mvp preview scene_plan.json --at 12.5` | ONE frame as PNG, ~0.1-0.5 s: tune styles without rendering |
-| `mvp render scene_plan.json -o video.mp4` | `--start/--end` for a clip, `--workers N` for parallel frames |
+| `mvp render scene_plan.json -o video.mp4` | `--start/--end` for a clip, `--workers N` for parallel frames, `--dry-run` prints the ffmpeg command |
 | `mvp report scene_plan.json -o report.html` | pre-publish engagement report (`.md` or `.html` timeline) |
 | `mvp thumb --style story --title ... --portrait me.png` | rule-based 1280x720 thumbnail |
 | `mvp retention scene_plan.json retention.csv` | map a YouTube retention export onto scenes |
+| `mvp tighten words.json voice.wav` | cut dead air (see below); writes new audio + remapped `words.json`. `--dry-run` shows cuts and the ffmpeg command |
+| `mvp verify video.mp4 --plan scene_plan.json` | check codec, size, fps, duration, colour tags, faststart and do a full decode (also runs after every render) |
+| `mvp doctor` | check ffmpeg, encoders, fonts, libraqm, optional aligners, writable output dir |
 | `mvp sentences script.txt` | `translations.json` skeleton for bilingual / dual-language styles |
-| `mvp build script.txt voice.wav --style X -o out.mp4` | align + plan + report + render in one go (`--preview-only` to just check) |
+| `mvp build script.txt voice.wav --style X -o out.mp4` | align + (optional `--tighten`) + plan + report + render + verify in one go (`--preview-only` to just check) |
 
 ## Script syntax v2 (v1 scripts work unchanged)
 
@@ -52,6 +55,29 @@ Waveforms (from real spectrum data): `dots_bars`, `equalizer_bars` (optionally m
 Overlays: `image, badge, button, text, watermark`.  FX: `vignette, grain, tint, grade, flicker, blur, fade`.
 Text region (`text.region: {x,y,w,h,align,valign}`) puts text in e.g. the left 60% of the frame.
 
+
+## Ideas borrowed from other tools (MIT-licensed repos, re-implemented, not copied)
+
+* **storyframe** (uditbaliyan): scored caption grouping (`text.grouping: phrase|sentence|short_form|word`, `max_chars`,
+  `max_duration`, `max_lines`; no page ends on "the/of/to", prefers commas, avoids orphans); optimal (dynamic-programming)
+  line balancing; largest font that fits; text sizes scale with the *shorter* side so 9:16 matches 16:9; tight highlight pills
+  from real glyph ink; page animations `text.entrance: fade|slide_up|pop|none` + `linger`/`exit_duration`/`reduced_motion`;
+  `background.breathe`; TextGrid import with tier selection, strict validation and a script-vs-audio diff;
+  `verify` and `doctor`; BT.709-tagged encode, keyframe every 2 s, `+faststart`, frames sampled at their midpoint.
+* **jumpcutter** (carykh): silence tightening - but driven by word gaps and double-checked against the audio, with fades at every
+  join (its code dumps every frame to disk and normalises against one global peak, so none of it was reused).
+* **vidtool** (uditbaliyan): `--dry-run` command print, chained `atempo` for `--speed`, logo `opacity`.
+* Not adopted: flip/zoom/"make it look different" tricks (not needed for our own generated content).
+* toon_toon_mosi (Hindi alignment via Epitran, mood tags, music) is deliberately postponed.
+
+## Tighten dead air
+
+`mvp tighten words.json voice.wav --audio-out voice_tight.flac` keeps a natural pause (default 0.5 s inside a sentence,
+0.8 s between sentences, 1.0 s between paragraphs, never less than an explicit `(pause N)`), trims leading/trailing silence
+(0.25 s / 0.5 s), fades every join (12 ms) and remaps all timings. Every cut is re-checked against the audio so a sloppy
+alignment cannot clip speech. `--speed 1.05` adds a pitch-preserving tempo change. `mvp build ... --tighten` does it in the pipeline.
+On the 48 s test narration with 2.2 s pauses it removed 15.7 s (33%).
+
 ## What changed versus monovid 0.1 (findings F1-F10)
 
 * F1/F9 words.json saved and reused (hash of words+audio+aligner) - re-runs skip alignment.
@@ -64,7 +90,7 @@ Text region (`text.region: {x,y,w,h,align,valign}`) puts text in e.g. the left 6
 
 ## Measured (this sandbox: 1 CPU core, 1080p unless noted)
 
-* Tests: 9 original + 40 new = **49 passing** (`python -m pytest`). Includes: parser, wrapping, font fallback,
+* Tests: 9 original + 62 new = **71 passing** (`python -m pytest`). Includes tighten (matches a recording that was tight from the start), TextGrid import (tiers, `<unk>`, mismatch diff, offsets), verify (rejects wrong size, truncated or garbage files), width-overflow checks at 3 aspect ratios, parser, wrapping, font fallback,
   chunked alignment, coverage gate, planner rules, report on a deliberately bad video, every style drawing,
   **serial vs parallel frames byte-identical for every style**, and a **video sync test**: a real mp4 is rendered
   and decoded; every word start shows a pixel change within one frame (<=1 miss tolerated).
@@ -73,7 +99,7 @@ Text region (`text.region: {x,y,w,h,align,valign}`) puts text in e.g. the left 6
   Good for phrase/page captions; for tight word-level highlights use `--aligner mfa` or `whisper`.
 * 10,751 words / 84 min audio: align 7 s, plan <1 s, report 0.3 s.
 * Render speed, single core (python and ffmpeg compete; multi-core machines do better, use `--workers`):
-  podcast_green 36 fps, fluency_yellow 30, story 23, karaoke 28, shorts 25  ->  a 45-min 30-fps video is roughly 40-60 min.
+  podcast_green 28 fps (breathing + animation), fluency_yellow 32, story 22, karaoke 28, shorts 25  ->  a 45-min 30-fps video is roughly 40-60 min.
   **horror / crime ~7 fps (about 3 h per 45 min)** because per-frame film grain makes every frame unique and
   expensive to encode. Mitigations: `--workers`, lower `fps: 24`, smaller `grain.amount`, or drop grain.
   (FFmpeg's own `noise`/`colorbalance` filters were slower still, so grain/vignette/tint run in Pillow.)
@@ -82,6 +108,8 @@ Text region (`text.region: {x,y,w,h,align,valign}`) puts text in e.g. the left 6
 
 * **Real speech.** Everything was tested with synthetic tone-burst "speech". MFA, Whisper and Gentle aligners are wired
   in (via the original monovid code, chunked + cached) but were **not run** here (not installed offline).
+* The TextGrid importer is tested with TextGrids written by praatio from synthetic timings, **not with a real MFA output file**.
+* `tighten` was tested on synthetic audio; listen to the result on real narration before publishing (try `--dry-run` first, then larger `--max-pause`).
 * Real image downloads (original `monovid` slideshow path) not exercised.
 * Not built: looping background *video*, Ken Burns is crop-based for images only, fog overlay, `book_page` mode,
   scanlines, YouTube Analytics API fetching (import of an exported CSV/JSON is built), automatic speaker diarization,

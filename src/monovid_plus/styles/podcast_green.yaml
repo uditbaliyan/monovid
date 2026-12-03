@@ -3,7 +3,7 @@
 name: podcast_green
 size: 1920x1080
 fps: 30
-background: {type: solid, color: '#0B3B2E'}
+background: {type: solid, color: '#0B3B2E', breathe: 0.012, breathe_period: 9}
 frames_glow: '#FFD84D'
 frames:
   - {who: A, x: 0.02, y: 0.04, size: 0.25, label: A, tint: [168, 74, 60]}
@@ -15,11 +15,14 @@ overlays:
 waveform: {style: dots_bars, color: '#FFFFFF', position: 0.55, x: 0.5, width_pct: 17, height_pct: 11, bars: 44}
 text:
   mode: phrase
+  entrance: slide_up
+  entrance_duration: 0.18
+  grouping: phrase
+  max_words: 8
   region: {x: 0.08, y: 0.66, w: 0.84, h: 0.28, align: center, valign: center}
   font: [Poppins-Bold.ttf, Inter-Bold.otf, NotoSansDevanagari-Bold.ttf]
   size_pct: 7.6
   color: '#FFFFFF'
-  max_words: 8
   break_gap: 0.5
   stroke: 0
   line_spacing: 1.08

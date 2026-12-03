@@ -22,9 +22,22 @@ def _progress(k, n, el):
     print(f"\r[mvp] frame {k}/{n}  {k / max(el, 1e-6):.1f} fps  eta {eta / 60:.1f} min   ", end="", flush=True)
 
 
+def _verify_after(plan, out, start=0.0, end=None):
+    from .verify import verify_output
+    w, h = (int(x) for x in plan.size.lower().split("x"))
+    info = verify_output(out, w - w % 2, h - h % 2, plan.fps, min(end or plan.duration, plan.duration) - start)
+    _log(f"verified: {info['video']}, {info['audio']}, {info['duration']:.1f}s, {info['size_mb']} MB"
+         + ("" if info["faststart"] else " (no faststart)"))
+    for n in info["notes"]:
+        _log("note:", n)
+
+
 def _align_args(p):
-    p.add_argument("--aligner", default="vad", choices=["vad", "even", "mfa", "whisper", "gentle"],
+    p.add_argument("--aligner", default="vad", choices=["vad", "even", "mfa", "whisper", "gentle", "textgrid"],
                    help="vad = offline, no install (default); mfa/whisper/gentle = more precise")
+    p.add_argument("--textgrid", help="import an MFA TextGrid you made elsewhere (implies --aligner textgrid)")
+    p.add_argument("--textgrid-tier", help="word tier name (auto-detected when there is exactly one)")
+    p.add_argument("--time-offset", type=float, default=0.0, help="seconds added to every TextGrid time")
     p.add_argument("--mfa-cmd", default="mfa")
     p.add_argument("--mfa-args", default="")
     p.add_argument("--whisper-model", default="base")
@@ -37,7 +50,10 @@ def _align_args(p):
 
 def _do_align(a, parsed, audio, out_json):
     kw = {}
-    if a.aligner == "mfa":
+    if a.textgrid:
+        a.aligner = "textgrid"
+        kw = dict(textgrid_path=a.textgrid, textgrid_tier=a.textgrid_tier, time_offset=a.time_offset)
+    elif a.aligner == "mfa":
         kw = dict(mfa_cmd=a.mfa_cmd, mfa_args=a.mfa_args)
     elif a.aligner == "whisper":
         kw = dict(whisper_model=a.whisper_model)
@@ -45,6 +61,21 @@ def _do_align(a, parsed, audio, out_json):
         kw = dict(gentle_url=a.gentle_url)
     return align_script(parsed, audio, aligner=a.aligner, out_json=out_json, cache_dir=a.cache_dir,
                         chunk_seconds=a.chunk_seconds, min_coverage=a.min_coverage, force=a.force, log=_log, **kw)
+
+
+def _tight_args(p):
+    p.add_argument("--max-pause", type=float, default=0.5, help="longest pause kept inside a sentence (s)")
+    p.add_argument("--sentence-pause", type=float, default=0.8, help="longest pause kept between sentences")
+    p.add_argument("--paragraph-pause", type=float, default=1.0, help="longest pause kept between paragraphs")
+    p.add_argument("--lead", type=float, default=0.25, help="silence kept before the first word")
+    p.add_argument("--tail", type=float, default=0.5, help="silence kept after the last word")
+    p.add_argument("--fade-ms", type=float, default=12.0, help="fade at every join to avoid clicks")
+    p.add_argument("--speed", type=float, default=1.0, help="global tempo, pitch preserved (1.05 = 5%% faster)")
+
+
+def _tight_kw(a):
+    return dict(max_pause=a.max_pause, sentence_pause=a.sentence_pause, paragraph_pause=a.paragraph_pause,
+                lead=a.lead, tail=a.tail, speed=a.speed, fade=a.fade_ms / 1000.0)
 
 
 def _plan_args(p):
@@ -60,6 +91,10 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("styles", help="list built-in style packs")
+    p = sub.add_parser("doctor", help="check ffmpeg, encoders, fonts, libraqm, optional aligners")
+    p = sub.add_parser("verify", help="verify a rendered mp4 (codec, size, fps, duration, full decode)")
+    p.add_argument("video"); p.add_argument("--plan", help="scene_plan.json to take size/fps/duration from")
+    p.add_argument("--size"); p.add_argument("--fps", type=float); p.add_argument("--duration", type=float)
     p = sub.add_parser("parse", help="show words, speakers, vocabulary, cards")
     p.add_argument("script")
     p = sub.add_parser("sentences", help="write a translations.json skeleton for a script")
@@ -70,6 +105,14 @@ def main(argv=None) -> int:
     p.add_argument("script"); p.add_argument("audio")
     p.add_argument("-o", "--output", default="words.json")
     _align_args(p)
+
+    p = sub.add_parser("tighten", help="cut dead air from the narration; writes new audio + remapped words.json")
+    p.add_argument("words"); p.add_argument("audio")
+    p.add_argument("-o", "--output", default="words_tight.json")
+    p.add_argument("--audio-out", default="voice_tight.flac", help=".flac/.wav (lossless, default) or .m4a/.mp3")
+    _tight_args(p)
+    p.add_argument("--dry-run", action="store_true", help="show the cuts and the ffmpeg command, change nothing")
+    p.add_argument("--cache-dir", default=".monovid_cache")
 
     p = sub.add_parser("plan", help="words.json -> scene_plan.json (editable)")
     p.add_argument("words")
@@ -87,6 +130,8 @@ def main(argv=None) -> int:
     p.add_argument("--crf", type=int, default=20); p.add_argument("--preset", default="medium")
     p.add_argument("--workers", type=int, help="parallel frame workers (default: CPU cores - 1, max 6)")
     p.add_argument("--cache-dir", default=".monovid_cache")
+    p.add_argument("--dry-run", action="store_true", help="print the ffmpeg command and frame count, render nothing")
+    p.add_argument("--no-verify", action="store_true", help="skip the post-render verification")
 
     p = sub.add_parser("report", help="pre-publish engagement report (.md or .html)")
     p.add_argument("plan"); p.add_argument("-o", "--output")
@@ -109,12 +154,14 @@ def main(argv=None) -> int:
     p.add_argument("--workers", type=int, help="parallel frame workers (default: CPU cores - 1, max 6)")
     p.add_argument("--preview-only", action="store_true", help="write preview.png instead of the video")
     p.add_argument("--wordlist-known", help="known-words text file for the report")
+    p.add_argument("--tighten", action="store_true", help="cut dead air first (see `mvp tighten`), then build from the tightened audio")
+    _tight_args(p)
     _align_args(p); _plan_args(p)
 
     a = ap.parse_args(argv)
     try:
         return _run(a)
-    except (AlignmentError, FileNotFoundError, ValueError, RuntimeError) as e:
+    except (AlignmentError, FileNotFoundError, ValueError, RuntimeError) as e:   # VerifyError is a RuntimeError
         print(f"error: {e}", file=sys.stderr)
         return 2
 
@@ -122,6 +169,24 @@ def main(argv=None) -> int:
 def _run(a) -> int:
     if a.cmd == "styles":
         print("\n".join(list_styles()))
+    elif a.cmd == "doctor":
+        from .doctor import format_doctor, run_doctor
+        checks = run_doctor()
+        print(format_doctor(checks))
+        return 1 if any(c.status == "fail" and c.required for c in checks) else 0
+    elif a.cmd == "verify":
+        from .verify import verify_output
+        if a.plan:
+            pl = Plan.load(a.plan)
+            w, h = (int(x) for x in pl.size.lower().split("x")); fps, dur = pl.fps, pl.duration
+        else:
+            if not (a.size and a.fps and a.duration):
+                raise ValueError("give --plan, or all of --size WxH --fps N --duration S")
+            w, h = (int(x) for x in a.size.lower().split("x")); fps, dur = a.fps, a.duration
+        info = verify_output(a.video, w - w % 2, h - h % 2, fps, dur)
+        for k, v in info.items():
+            print(f"{k}: {v}")
+        _log("verification passed")
     elif a.cmd == "parse":
         ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
         print(f"{len(ps.words)} words, {ps.paragraph[-1] + 1 if ps.words else 0} paragraphs, {ps.sentence[-1] + 1 if ps.words else 0} sentences")
@@ -140,6 +205,13 @@ def _run(a) -> int:
         ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
         _do_align(a, ps, a.audio, a.output)
         _log(f"-> {a.output}")
+    elif a.cmd == "tighten":
+        from .tighten import tighten
+        wf = WordsFile.load(a.words)
+        new, tp, _ = tighten(wf, a.audio, a.audio_out, cache_dir=a.cache_dir, dry_run=a.dry_run, log=_log, **_tight_kw(a))
+        if not a.dry_run:
+            new.save(a.output)
+            _log(f"-> {a.audio_out} and {a.output}")
     elif a.cmd == "plan":
         plan = make_plan(WordsFile.load(a.words), a.style, translations=a.translations, wordlist=a.wordlist,
                          size=a.size, fps=a.fps)
@@ -153,10 +225,14 @@ def _run(a) -> int:
         _log(f"frame at {a.at}s -> {a.output}")
     elif a.cmd == "render":
         from .render import render_video
-        render_video(Plan.load(a.plan), a.output, audio=a.audio, start=a.start, end=a.end, workers=a.workers, crf=a.crf, preset=a.preset,
-                     cache_dir=a.cache_dir, progress=_progress)
-        print()
-        _log(f"done -> {a.output}")
+        plan = Plan.load(a.plan)
+        render_video(plan, a.output, audio=a.audio, start=a.start, end=a.end, workers=a.workers, crf=a.crf,
+                     preset=a.preset, cache_dir=a.cache_dir, dry_run=a.dry_run, progress=_progress)
+        if not a.dry_run:
+            print()
+            _log(f"done -> {a.output}")
+            if not a.no_verify:
+                _verify_after(plan, a.output, a.start, a.end)
     elif a.cmd == "report":
         from .render import load_env
         from . import report as rp
@@ -186,8 +262,15 @@ def _run(a) -> int:
         if not ps.words:
             raise ValueError("script is empty")
         wf = _do_align(a, ps, a.audio, str(stem) + "_words.json")
+        audio_for_video = str(Path(a.audio).resolve())
+        if a.tighten:
+            from .tighten import tighten
+            tight_audio = str(stem) + "_tight.flac"
+            wf, tp, _ = tighten(wf, a.audio, tight_audio, cache_dir=a.cache_dir, log=_log, **_tight_kw(a))
+            wf.save(str(stem) + "_words_tight.json")
+            audio_for_video = str(Path(tight_audio).resolve())
         plan = make_plan(wf, a.style, translations=a.translations, wordlist=a.wordlist, size=a.size, fps=a.fps,
-                         audio=str(Path(a.audio).resolve()))
+                         audio=audio_for_video)
         plan.save(str(stem) + "_plan.json")
         for w in plan.warnings:
             _log("warning:", w)
@@ -203,6 +286,7 @@ def _run(a) -> int:
             render_video(plan, out, env=env, workers=a.workers, progress=_progress)
             print()
             _log(f"done -> {out}")
+            _verify_after(plan, out)
     return 0
 
 

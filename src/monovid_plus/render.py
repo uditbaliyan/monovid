@@ -5,8 +5,10 @@ Per frame: background (cached) -> host frames -> waveform -> overlays -> transla
 the previous bytes are reused. Frames are piped to FFmpeg, which applies the style's FX chain."""
 from __future__ import annotations
 
+import math
 import multiprocessing as mp
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -86,11 +88,14 @@ class Compositor:
                 img, xy = layer
                 canvas.paste(img, xy, img)
         if post and self.post.active:
-            canvas = self.post.apply(canvas, int(round(t * self.plan.fps)))
+            canvas = self.post.apply(canvas, self._fno(t))
         return canvas
 
+    def _fno(self, t: float) -> int:
+        return int(math.floor(t * self.plan.fps + 1e-6))
+
     def frame_bytes(self, t: float) -> bytes:
-        k = (self.state_key(t), self.post.key(int(round(t * self.plan.fps))) if self.post.active else 0)
+        k = (self.state_key(t), self.post.key(self._fno(t)) if self.post.active else 0)
         if self._last and self._last[0] == k:
             return self._last[1]
         data = self.frame(t).tobytes()
@@ -107,8 +112,8 @@ def _w_init(plan, env):
 
 
 def _w_gen(span):
-    f0, n, fps = span              # absolute frame numbers: t = frame / fps, identical in every process
-    return [_W.frame_bytes((f0 + k) / fps) for k in range(n)]
+    f0, n, fps = span              # absolute frame numbers; frame n is shown over [n/fps,(n+1)/fps) so it is sampled at its midpoint
+    return [_W.frame_bytes((f0 + k + 0.5) / fps) for k in range(n)]
 
 
 def iter_frames(plan: Plan, env, start: float, n: int, workers: int = 1, chunk: int = 10):
@@ -117,7 +122,7 @@ def iter_frames(plan: Plan, env, start: float, n: int, workers: int = 1, chunk: 
     if workers <= 1:
         comp = Compositor(plan, env)
         for k in range(n):
-            yield comp.frame_bytes((f_start + k) / plan.fps)
+            yield comp.frame_bytes((f_start + k + 0.5) / plan.fps)
         return
     ctx = mp.get_context("spawn" if sys.platform.startswith("win") else "fork")
     spans = [(f_start + a, min(chunk, n - a), plan.fps) for a in range(0, n, chunk)]
@@ -152,8 +157,21 @@ def preview(plan: Plan, t: float, out_png, env: Optional[Envelope] = None, cache
     return Path(out_png)
 
 
+def build_ffmpeg_cmd(plan: Plan, comp: "Compositor", out, audio, start: float, end: float, crf: int, preset: str) -> list:
+    """The exact ffmpeg command (also what --dry-run prints). BT.709 tagged, keyframe every 2 s, faststart."""
+    vf = ",".join(x for x in (build_filter(comp.main.get("fx", []), plan.fps),
+                              "scale=out_color_matrix=bt709:out_range=tv", "format=yuv420p") if x)
+    return ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{comp.W}x{comp.H}",
+            "-r", str(plan.fps), "-i", "-", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(audio),
+            "-map", "0:v:0", "-map", "1:a:0", "-vf", vf, "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            "-g", str(max(1, round(plan.fps * 2))), "-c:a", "aac", "-b:a", "192k", "-shortest",
+            "-movflags", "+faststart", str(out)]
+
+
 def render_video(plan: Plan, out, *, audio=None, env: Optional[Envelope] = None, start: float = 0.0,
-                 end: Optional[float] = None, workers: Optional[int] = None, crf: int = 20, preset: str = "medium", cache_dir=".monovid_cache",
+                 end: Optional[float] = None, workers: Optional[int] = None, crf: int = 20, preset: str = "medium",
+                 cache_dir=".monovid_cache", dry_run: bool = False,
                  progress: Optional[Callable[[int, int, float], None]] = None) -> Path:
     audio = audio or plan.audio
     if not audio or not Path(audio).exists():
@@ -161,13 +179,12 @@ def render_video(plan: Plan, out, *, audio=None, env: Optional[Envelope] = None,
     env = env or load_env(plan, cache_dir)
     comp = Compositor(plan, env)          # also validates styles/assets before any frame is drawn
     end = min(end or plan.duration, plan.duration)
-    workers = default_workers() if workers is None else workers
     n = int(round((end - start) * plan.fps))
-    vf = ",".join(x for x in (build_filter(comp.main.get("fx", []), plan.fps), "format=yuv420p") if x)
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{comp.W}x{comp.H}",
-           "-r", str(plan.fps), "-i", "-", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", str(audio),
-           "-vf", vf, "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-c:a", "aac", "-b:a", "192k",
-           "-shortest", str(out)]
+    workers = default_workers() if workers is None else workers
+    cmd = build_ffmpeg_cmd(plan, comp, out, audio, start, end, crf, preset)
+    if dry_run:
+        print(f"# {n} frames of {comp.W}x{comp.H} piped to:\n" + shlex.join(cmd))
+        return Path(out)
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     t0 = time.time()
     try:
