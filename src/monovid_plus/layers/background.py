@@ -49,6 +49,30 @@ def parchment(w, h, seed=5) -> Image.Image:
     return Image.composite(Image.new("RGB", (w, h), (120, 90, 55)), im, vig)
 
 
+class _LazyImages:
+    """Background image files, loaded on first use with a small LRU.
+
+    A 90-minute video can have 300+ scene images; decoding them all up front (as before) needs several GB.
+    A crossfade needs two at once and Ken Burns re-reads the current one every frame, so keep a few."""
+
+    def __init__(self, paths, loader, keep: int = 4):
+        self.paths, self.loader, self.keep = list(paths), loader, keep
+        self._lru: dict = {}
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, i):
+        i %= len(self.paths)
+        if i in self._lru:
+            self._lru[i] = self._lru.pop(i)            # mark most recently used
+        else:
+            self._lru[i] = self.loader(self.paths[i])
+            while len(self._lru) > self.keep:
+                self._lru.pop(next(iter(self._lru)))
+        return self._lru[i]
+
+
 class BackgroundLayer:
     def __init__(self, style: Style, W: int, H: int):
         self.W, self.H = W, H
@@ -73,14 +97,17 @@ class BackgroundLayer:
             self.variants = [parchment(W, H, int(cfg.get("seed", 5)) + k) for k in range(max(1, len(pal)))]
         elif self.type == "image":
             files = cfg.get("files") or [cfg["file"]]
-            for f in files:
-                im = Image.open(style.file(f)).convert("RGB")
-                scale = 1 + self.kb
-                self.variants.append(ImageOps.fit(im, (int(W * scale), int(H * scale)), Image.LANCZOS))
+            paths = [style.file(f) for f in files]               # missing files fail now, not mid-render
+            scale, dim_ = 1 + self.kb, float(cfg.get("dim", 0.0))
+
+            def _load(p, scale=scale, dim_=dim_):
+                im = ImageOps.fit(Image.open(p).convert("RGB"), (int(W * scale), int(H * scale)), Image.LANCZOS)
+                return Image.blend(im, Image.new("RGB", im.size, (0, 0, 0)), dim_) if dim_ else im
+            self.variants = _LazyImages(paths, _load)
         else:
             raise ValueError(f"unknown background type {self.type!r}")
         dim = float(cfg.get("dim", 0.0))
-        if dim:
+        if dim and self.type != "image":
             self.variants = [Image.blend(v, Image.new("RGB", v.size, (0, 0, 0)), dim) for v in self.variants]
         self._mix = {}
 

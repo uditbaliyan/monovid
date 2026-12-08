@@ -1,0 +1,29 @@
+{
+ "categories": {
+  "people":      ["friend","friends","people","person","family","team","group","neighbour","neighbor","crowd","everyone","guys","kids","children","man","woman","teacher","student","learner","learners","boss","customer","partner","stranger","strangers","community","conversation","conversations","talk","talking","hello","question","questions","joke","jokes","speak","speaking","meet","meeting people"],
+  "celebration": ["party","celebration","birthday","wedding","holiday","festival","gift","gifts","fun","dance","music","concert","event","surprise","congratulations","cheers","toast"],
+  "work":        ["job","work","office","meeting","interview","career","company","business","boss","colleague","colleagues","desk","manager","project","deadline","presentation","email","salary","hire","hired"],
+  "tech":        ["phone","computer","laptop","internet","online","app","website","software","video","screen","code","data","digital","network","robot","ai","device","tech","technology","camera","radar","game","games","minecraft"],
+  "city":        ["city","street","town","building","buildings","traffic","downtown","airport","station","bus","train","taxi","shop","store","market","mall","restaurant","cafe","coffee","neighbourhood","neighborhood"],
+  "nature":      ["nature","tree","trees","forest","mountain","mountains","river","lake","sun","sunset","sky","garden","flower","flowers","planet","planets","earth","space","star","stars","world","weather","rain","animal","animals","dog","cat","bird"],
+  "cold":        ["ice","snow","cold","winter","freeze","frozen","iceberg","glacier","freezing","chill","break the ice"],
+  "food":        ["food","eat","eating","lunch","dinner","breakfast","cook","cooking","kitchen","meal","pizza","fruit","drink","tea","water","hungry","recipe","menu","restaurant"],
+  "travel":      ["travel","trip","journey","holiday","vacation","flight","plane","hotel","tour","tourist","passport","road","beach","map","visit","abroad","country","countries"],
+  "home":        ["home","house","room","family","door","window","bed","sofa","apartment","neighbour","neighbor","roof","garden","living"],
+  "school":      ["school","class","lesson","learn","learning","study","studying","book","books","grammar","vocabulary","word","words","phrase","phrases","sentence","exam","test","homework","english","practice","practise","teacher","university","college","pronunciation","speak","speaking","fluency"],
+  "sport":       ["sport","sports","game","match","football","soccer","cricket","run","running","gym","exercise","team","player","win","winner","race","training","fitness","ball"],
+  "money":       ["money","pay","price","cost","bank","buy","sell","cash","budget","save","saving","rich","expensive","cheap","dollar","rupee","profit","invest","economy"],
+  "health":      ["health","doctor","sick","medicine","hospital","pain","sleep","stress","happy","sad","feel","feeling","body","mind","relax","calm","nervous","confident","confidence"],
+  "abstract":    []
+ },
+ "parents": {
+  "party":["celebration","people"], "birthday":["celebration"], "job":["office","work"], "interview":["office","work"],
+  "friend":["people","friends"], "friends":["people"], "conversation":["people","talking"], "talking":["people"],
+  "ice":["winter","snow"], "iceberg":["ice","winter"], "airport":["travel","plane"], "coffee":["cafe","drink"],
+  "meeting":["office","team"], "holiday":["travel","vacation"], "teacher":["school","classroom"], "neighbour":["people","house"],
+  "phone":["technology","smartphone"], "radar":["technology","screen"], "planets":["space","planet"], "planet":["space","earth"],
+  "video":["screen","camera"], "online":["internet","computer"], "world":["earth","map"], "minecraft":["video game","game"],
+  "joke":["laughing","people"], "hello":["greeting","people"], "question":["conversation","people"]
+ },
+ "stop": ["a","an","the","and","or","but","if","then","so","to","of","in","on","at","by","for","with","from","as","is","are","was","were","be","been","am","it","its","this","that","these","those","i","you","he","she","we","they","me","my","your","our","their","his","her","them","us","do","does","did","have","has","had","not","no","yes","can","could","will","would","should","may","might","must","just","very","really","also","too","now","here","there","when","what","which","who","how","why","than","about","into","out","up","down","over","again","more","most","some","any","all","one","two","three","like","let","lets","say","said","get","got","make","made","go","going","come","new","good","great","try","keep","take","think","want","need","know","see","look","well","uh","um","yeah","back","than","because","while","still","even","much","many","each","every","same","other","another","only","own","such","again","always","never","sometimes","every","day","time","way","thing","things","today","todays","something","little","bit","pause","small","simple","short","slowly","faster","calmly","carefully","perfectly","quite","fine","right","first","last","next","phrase","means","mean","idea","step","steps","speak","say","imagine","practise","practice","repeat","times","three","work","improving","natural","feel","feels","build","confident","every","today"]
+}
