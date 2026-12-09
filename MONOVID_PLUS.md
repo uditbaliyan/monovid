@@ -122,3 +122,16 @@ On the 48 s test narration with 2.2 s pauses it removed 15.7 s (33%).
 
 `scene_plan.json` is plain JSON: change a scene `start/end`, `bg` index, delete a card, fix a translation, then
 `mvp render` again - no re-alignment needed.
+
+## Hindi, Shorts, visuals (added in the monovid+ expansion patches)
+
+- **Hindi**: `।`/`॥` end sentences; typewriter/karaoke work per grapheme cluster; `mvp doctor --hindi` makes libraqm + a
+  Devanagari font required; `--digits keep|devanagari|western`. Not done: per-run fonts *inside one token*
+  (per-word fallback exists), `loop_end`, a Hindi forced aligner.
+- **Shorts**: `mvp shorts script.txt voice.wav` (A), `mvp shorts --from scene_plan.json --count 5 --target 25-55` (B),
+  `... --series 3` (C). Layout via the style's `shorts:` block (safe zones, progress bar). Writes `shorts_manifest.json`.
+- **Visuals**: `mvp visuals plan.json --script script.txt` or `mvp build ... --visuals`. `<<scene gas station at night>>`
+  sets a scene's query; providers `pexels,pixabay,openverse,wikimedia,folder:/path`; `--fallback procedural` gives dark
+  fog/dust/rain/vhs stills; style `visuals:` block (`dim`, `zoom`, `kb_period`, `fallback`, `procedural`); shared cache in
+  `~/.monovid/cache/visuals`; `attribution.txt` is written next to the plan.
+- `<<kind args>>` cues other than `scene` (e.g. `<<sfx door>>`) are parsed and stored in `meta["cues"]`; nothing consumes them yet.

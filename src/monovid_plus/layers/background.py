@@ -80,6 +80,10 @@ class BackgroundLayer:
         self.type = cfg.get("type", "solid")
         self.fade = float(cfg.get("fade", 0.6))
         self.kb = float(cfg.get("ken_burns", 0.0))
+        self.kb_mode = str(cfg.get("kb_mode", "loop"))               # loop (60 s pan) | scene (zoom per scene, direction alternates)
+        self.kb_period = max(float(cfg.get("kb_period", 8.0)), 0.5)  # scene mode: seconds for one full zoom
+        if self.kb_mode not in ("loop", "scene"):
+            raise ValueError(f"background.kb_mode must be loop|scene, got {self.kb_mode!r}")
         self.breathe = float(cfg.get("breathe", 0.0))               # slow brightness 'breathing' (cheap motion)
         self.breathe_period = float(cfg.get("breathe_period", 9.0))
         self.variants: List[Image.Image] = []
@@ -115,8 +119,21 @@ class BackgroundLayer:
     def n(self) -> int:
         return len(self.variants)
 
-    def _one(self, k: int, t: float) -> Image.Image:
+    def _scene_zoom(self, k: int, since: float, sid, end: bool = False) -> Image.Image:
+        """Zoom between the full image and the frame-sized centre; odd scenes run backwards (zoom out)."""
         v = self.variants[k % self.n]
+        p = 1.0 if end else min(max(since / self.kb_period, 0.0), 1.0)
+        if (sid or 0) % 2:
+            p = 1.0 - p
+        cw = v.width / (1 + self.kb * p)
+        ch = cw * self.H / self.W
+        x, y = (v.width - cw) / 2, (v.height - ch) / 2
+        return v.resize((self.W, self.H), Image.BILINEAR, box=(x, y, x + cw, y + ch))
+
+    def _one(self, k: int, t: float, since: float = 0.0, sid=None, end: bool = False) -> Image.Image:
+        v = self.variants[k % self.n]
+        if self.type == "image" and self.kb > 0 and self.kb_mode == "scene":
+            return self._scene_zoom(k, since, sid, end)
         if self.type == "image" and self.kb > 0:
             p = (t % 60) / 60.0
             p = 1 - abs(2 * p - 1)            # slow zoom in/out loop, 60 s period
@@ -131,30 +148,33 @@ class BackgroundLayer:
             return 512
         return int(round((1 + self.breathe * math.sin(2 * math.pi * t / self.breathe_period)) * 512))
 
-    def key(self, bg_index: int, since: float, prev: Optional[int], t: float):
+    def key(self, bg_index: int, since: float, prev: Optional[int], t: float, sid=None):
         f = self._f(since, prev, bg_index)
-        return (bg_index % self.n, (prev or 0) % self.n if f < 1 else None, int(f * 8),
-                int(t * 30) if (self.type == "image" and self.kb > 0) else 0, self._lvl(t))
+        motion = 0
+        if self.type == "image" and self.kb > 0:
+            # scene mode only moves during the first kb_period seconds, so frames after that can be reused
+            motion = (int(min(since, self.kb_period) * 30) + 100000 * ((sid or 0) % 2)) if self.kb_mode == "scene" else int(t * 30)
+        return (bg_index % self.n, (prev or 0) % self.n if f < 1 else None, int(f * 8), motion, self._lvl(t))
 
     def _f(self, since, prev, idx):
         if prev is None or prev % self.n == idx % self.n or self.fade <= 0:
             return 1.0
         return min(max(since / self.fade, 0.0), 1.0)
 
-    def at(self, bg_index: int, since: float, prev: Optional[int], t: float) -> Image.Image:
-        img = self._at(bg_index, since, prev, t)
+    def at(self, bg_index: int, since: float, prev: Optional[int], t: float, sid=None) -> Image.Image:
+        img = self._at(bg_index, since, prev, t, sid)
         lvl = self._lvl(t)
         if lvl != 512:
             g = lvl / 512
             img = img.point([min(255, int(v * g + 0.5)) for v in range(256)] * 3)
         return img
 
-    def _at(self, bg_index: int, since: float, prev: Optional[int], t: float) -> Image.Image:
+    def _at(self, bg_index: int, since: float, prev: Optional[int], t: float, sid=None) -> Image.Image:
         f = self._f(since, prev, bg_index)
-        cur = self._one(bg_index, t)
+        cur = self._one(bg_index, t, since, sid)
         if f >= 1.0:
             return cur
         mk = (bg_index % self.n, prev % self.n, int(f * 8), int(t * 30) if self.kb else 0)
         if mk not in self._mix:
-            self._mix = {mk: Image.blend(self._one(prev, t), cur, int(f * 8) / 8)}
+            self._mix = {mk: Image.blend(self._one(prev, t, since, None if sid is None else sid - 1, end=True), cur, int(f * 8) / 8)}
         return self._mix[mk]

@@ -20,7 +20,7 @@ def make_speech(words, path, seed=0, lead=0.4, sentence_gap=0.55, para_gap=None,
         chunks.append((0.35 * sig / np.abs(sig).max()).astype(np.float32))
         truth.append((t, t + dur))
         t += dur
-        gap = sentence_gap if w[-1] in ".?!" else 0.22 if w[-1] in ",;:" else 0.04
+        gap = sentence_gap if w[-1] in ".?!\u0964\u0965" else 0.22 if w[-1] in ",;:" else 0.04
         chunks.append((0.002 * rng.standard_normal(int(gap * SR))).astype(np.float32))
         t += gap
     chunks.append(np.zeros(int(0.5 * SR), dtype=np.float32))

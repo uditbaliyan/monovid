@@ -16,6 +16,7 @@ from PIL import Image, ImageChops, ImageDraw
 from ..fonts import FontStack
 from ..style import Style, color
 from .grouping import PRESETS as GROUP_PRESETS
+from .script import graphemes, needs_clusters
 from .layout import (Block, add_shadow, build_pages, draw_word, ease_out, fit_block, layout_words, word_box)
 
 MARGIN = 28
@@ -308,6 +309,21 @@ class ActiveWordMode(PageMode):
         return self.animate(self.memo(("a", pi, act), mk), q)
 
 
+def cluster_snap(font, text: str, frac: float) -> float:
+    """Largest fraction <= frac whose edge sits between two grapheme clusters (so a conjunct is never cut)."""
+    total = font.getlength(text)
+    if total <= 0:
+        return frac
+    best, acc = 0.0, ""
+    for g in graphemes(text):
+        acc += g
+        f = font.getlength(acc) / total
+        if f > frac + 1e-6:
+            break
+        best = f
+    return best
+
+
 class KaraokeMode(PageMode):
     """Per page the dim base (with shadow) and the filled layer are built once; each frame only builds a
     small mask, so it stays fast."""
@@ -350,6 +366,8 @@ class KaraokeMode(PageMode):
         for ln in blk.lines:
             for w in ln.items:
                 frac = 1.0 if w.idx < act else (q / self.STEPS if w.idx == act else 0.0)
+                if 0.0 < frac < 1.0 and needs_clusters(w.text):
+                    frac = cluster_snap(w.font, w.text, frac)
                 if frac > 0:
                     md.rectangle([MARGIN + w.x - 4, MARGIN + oy + ln.top - 6, MARGIN + w.x + w.w * frac + 4,
                                   MARGIN + oy + ln.top + lh + 6], fill=255)
@@ -372,7 +390,7 @@ class TypewriterMode(PageMode):
         if t < w.start:
             n = 0
         else:
-            n = max(1, math.ceil(len(w.text) * min(1.0, (t - w.start) / max((w.end - w.start) * 0.85, 1e-3))))
+            n = max(1, math.ceil(len(graphemes(w.text)) * min(1.0, (t - w.start) / max((w.end - w.start) * 0.85, 1e-3))))
         blink = int(t * 2) % 2 if self.o("cursor", self.cursor_default) else 0
         return pi, act, n, blink
 
@@ -385,10 +403,12 @@ class TypewriterMode(PageMode):
         def mk():
             blk = self.block(pi)
             im, d = self.new_layer()
-            self.draw_block(d, blk, self.y0(blk.height), lambda i: self.col if i <= act else None, upto={act: n})
+            ln0, it0 = blk.find(act)
+            cut = len("".join(graphemes(it0.text)[:n])) if it0 is not None else n      # n counts clusters, slicing needs code points
+            self.draw_block(d, blk, self.y0(blk.height), lambda i: self.col if i <= act else None, upto={act: cut})
             if blink:
                 ln, it = blk.find(act)
-                cx = MARGIN + it.x + it.font.getlength(it.text[:n])
+                cx = MARGIN + it.x + it.font.getlength(it.text[:cut])
                 top = MARGIN + self.y0(blk.height) + ln.baseline
                 d.rectangle([cx + 3, top - blk.ascent, cx + 3 + max(3, blk.size * 0.09), top + blk.descent * 0.6], fill=self.col)
             return self.finish(im)

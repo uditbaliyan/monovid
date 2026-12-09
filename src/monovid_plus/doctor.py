@@ -28,7 +28,8 @@ def _ver(pkg: str):
         return None
 
 
-def run_doctor(output_dir=None) -> List[Check]:
+def run_doctor(output_dir=None, hindi: bool = False) -> List[Check]:
+    """hindi=True makes libraqm and a Devanagari font REQUIRED (they stay warnings otherwise)."""
     from PIL import features
     from .fonts import FontStack, resolve
     from .style import list_styles, load_style
@@ -42,8 +43,9 @@ def run_doctor(output_dir=None) -> List[Check]:
     ver = _ver("praatio")
     c.append(Check("praatio (TextGrid import)", "ok" if ver else "warn", ver or "not installed: `pip install praatio` for --textgrid", False))
     raqm = features.check("raqm")
-    c.append(Check("Pillow libraqm (Hindi/Arabic shaping)", "ok" if raqm else "warn",
-                   "available" if raqm else "missing: Devanagari/Arabic will render unshaped. Install libraqm + reinstall Pillow", False))
+    c.append(Check("Pillow libraqm (Hindi/Arabic shaping)", "ok" if raqm else ("fail" if hindi else "warn"),
+                   "available" if raqm else "missing: conjuncts (क्ष, श्र) and matras render wrongly. Linux: apt install libraqm0 "
+                   "then reinstall Pillow; Windows/macOS wheels may lack Raqm, so use a Pillow build or conda-forge pillow that has it", hindi))
     for tool in ("ffmpeg", "ffprobe"):
         exe = shutil.which(tool)
         if not exe:
@@ -69,10 +71,12 @@ def run_doctor(output_dir=None) -> List[Check]:
                        Path(have).name if have else f"preferred '{names[0]}' not installed; fallback fonts will be used", False))
     try:
         from .fonts import _cmap
-        f = FontStack(["NotoSansDevanagari-Bold.ttf", "Poppins-Bold.ttf"]).pick("\u092e\u0941\u091d\u0938\u0947", 40)
+        names = ["NotoSansDevanagari-Bold.ttf", "NotoSerifDevanagari-Bold.ttf", "Poppins-Bold.ttf"]
+        f = FontStack(names).pick("\u092e\u0941\u091d\u0938\u0947", 40)
         has = 0x0915 in _cmap(f.path)
-        c.append(Check("a font with Devanagari glyphs", "ok" if has else "warn",
-                       Path(f.path).name if has else "none found: install Noto Sans Devanagari for Hindi text", False))
+        c.append(Check("a font with Devanagari glyphs", "ok" if has else ("fail" if hindi else "warn"),
+                       Path(f.path).name if has else "none found: install Noto Sans/Serif Devanagari "
+                       "(Linux: apt install fonts-noto-core; or put the .ttf in ./fonts or $MONOVID_FONT_DIR)", hindi))
     except Exception as e:  # pragma: no cover
         c.append(Check("a font with Devanagari glyphs", "fail", str(e)))
     for mod, label in (("faster_whisper", "faster-whisper (whisper aligner)"),):

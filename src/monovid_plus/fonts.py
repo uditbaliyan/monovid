@@ -20,7 +20,10 @@ _SYS_DIRS = ["/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".f
 _EXT = (".ttf", ".otf", ".ttc")
 HAS_RAQM = features.check("raqm")
 _DEFAULT_TAIL = ["DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "FreeSansBold.ttf", "FreeSans.ttf",
-                 "NotoSansDevanagari-Bold.ttf", "NotoSansArabic-Bold.ttf", "Arial.ttf", "Helvetica.ttc"]
+                 "NotoSansDevanagari-Bold.ttf", "NotoSerifDevanagari-Bold.ttf", "NotoSansDevanagari-Regular.ttf",
+                 "NotoSansDevanagari.ttf", "NotoSerifDevanagari-Regular.ttf", "FreeSerifBold.ttf", "FreeSerif.ttf",
+                 "NirmalaB.ttf", "Nirmala.ttf", "mangal.ttf", "DevanagariMT.ttc",   # Windows / macOS names (not verified here)
+                 "NotoSansArabic-Bold.ttf", "Arial.ttf", "Helvetica.ttc"]
 
 
 @lru_cache(maxsize=1)

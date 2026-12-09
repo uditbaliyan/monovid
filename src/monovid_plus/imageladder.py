@@ -20,7 +20,7 @@ Reliability rules
 """
 from __future__ import annotations
 
-import argparse, hashlib, io, json, os, random, re, sys, time
+import argparse, hashlib, inspect, io, json, os, random, re, sys, time
 from collections import deque
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
@@ -30,7 +30,7 @@ from PIL import Image, ImageDraw
 
 DATA = json.loads((Path(__file__).with_name("ladder_data.json")).read_text(encoding="utf8"))
 STOP = set(DATA["stop"])
-LEVEL_NAMES = {0: "exact", 1: "relaxed", 2: "broad", 3: "library", 4: "card"}
+LEVEL_NAMES = {0: "exact", 1: "relaxed", 2: "broad", 3: "library", 4: "card", 5: "procedural"}
 UA = {"User-Agent": "monovid/0.2 (open-source video tool)"}
 Candidate = Tuple[str, str]                      # (image url, credit line)
 
@@ -116,14 +116,18 @@ class _Http:
 
 class PexelsProvider:
     name = "pexels"
+    supports_orientation = True
 
     def __init__(self, key=None, base="https://api.pexels.com", http=None):
         self.key, self.base, self.http = key or os.environ.get("PEXELS_API_KEY"), base.rstrip("/"), http or _Http()
         if not self.key:
             raise RuntimeError("PEXELS_API_KEY not set")
 
-    def search(self, q: str, n: int = 6) -> List[Candidate]:
-        js = self.http.get_json(f"{self.base}/v1/search", params={"query": q, "per_page": n, "orientation": "landscape"},
+    def search(self, q: str, n: int = 6, orientation: str = "landscape") -> List[Candidate]:
+        params = {"query": q, "per_page": n}
+        if orientation in ("landscape", "portrait"):
+            params["orientation"] = orientation
+        js = self.http.get_json(f"{self.base}/v1/search", params=params,
                                 headers={**UA, "Authorization": self.key})
         out = []
         for p in js.get("photos", []):
@@ -136,19 +140,50 @@ class PexelsProvider:
 
 class PixabayProvider:
     name = "pixabay"
+    supports_orientation = True
 
     def __init__(self, key=None, base="https://pixabay.com", http=None):
         self.key, self.base, self.http = key or os.environ.get("PIXABAY_API_KEY"), base.rstrip("/"), http or _Http()
         if not self.key:
             raise RuntimeError("PIXABAY_API_KEY not set")
 
-    def search(self, q: str, n: int = 6) -> List[Candidate]:
+    def search(self, q: str, n: int = 6, orientation: str = "landscape") -> List[Candidate]:
         js = self.http.get_json(f"{self.base}/api/", headers=UA, params={
-            "key": self.key, "q": q, "image_type": "photo", "orientation": "horizontal",
+            "key": self.key, "q": q, "image_type": "photo",
+            "orientation": {"landscape": "horizontal", "portrait": "vertical"}.get(orientation, "all"),
             "safesearch": "true", "per_page": max(3, n)})
         return [(h.get("largeImageURL") or h["webformatURL"],
                  f"Image by {h.get('user', 'unknown')} from Pixabay {h.get('pageURL', '')}".strip())
                 for h in js.get("hits", []) if h.get("largeImageURL") or h.get("webformatURL")]
+
+
+class FolderProvider:
+    """A local folder of pictures (e.g. a batch you generated once on Kaggle) searched by file/folder name and an
+    optional tags.json {"file.png": ["alley", "night"]}. Free, offline, and reused across videos."""
+    supports_orientation = False
+    EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+    def __init__(self, folder, name=None):
+        self.folder = Path(folder)
+        if not self.folder.is_dir():
+            raise RuntimeError(f"folder provider: {folder} is not a directory")
+        self.name = name or f"folder:{self.folder.name}"
+        tags = {}
+        tf = self.folder / "tags.json"
+        if tf.exists():
+            tags = json.loads(tf.read_text(encoding="utf8"))
+        self.items = []
+        for f in sorted(self.folder.rglob("*")):
+            if f.suffix.lower() in self.EXT:
+                rel = f.relative_to(self.folder)
+                toks = set(norm(" ".join([f.stem, *rel.parts[:-1], *tags.get(f.name, []), *tags.get(str(rel), [])]).replace("_", " ")).split())
+                self.items.append((f, {singular(t) for t in toks}))
+
+    def search(self, q: str, n: int = 6) -> List[Candidate]:
+        want = {singular(t) for t in norm(q).split() if t not in STOP}
+        scored = [(len(want & toks), f) for f, toks in self.items if want & toks]
+        scored.sort(key=lambda x: (-x[0], str(x[1])))
+        return [(f.resolve().as_uri(), f"Generated locally ({self.folder.name})") for _, f in scored[:n]]
 
 
 class _Wrapped:
@@ -173,7 +208,8 @@ class _Wrapped:
 def make_providers(names: Sequence[str], license_mode="pd", log=print) -> list:
     out = []
     for n in names:
-        n = n.strip().lower()
+        n = n.strip()
+        n = n if n.lower().startswith("folder:") else n.lower()
         try:
             if n == "pexels":
                 out.append(PexelsProvider())
@@ -182,6 +218,8 @@ def make_providers(names: Sequence[str], license_mode="pd", log=print) -> list:
             elif n in ("openverse", "wikimedia"):
                 from monovid.images import OpenverseProvider, WikimediaProvider
                 out.append(_Wrapped(n, OpenverseProvider(license_mode) if n == "openverse" else WikimediaProvider(license_mode)))
+            elif n.startswith("folder:"):
+                out.append(FolderProvider(n.split(":", 1)[1]))
             elif n in ("", "none"):
                 continue
             else:
@@ -276,7 +314,14 @@ class Stats:
 class Ladder:
     def __init__(self, cache_dir, providers=(), library_dir=None, seed=1, min_width=1280, min_ratio=1.3,
                  max_calls=400, miss_ttl=24 * 3600, candidates=6, dedupe_window=6, hash_dist=6,
-                 fail_limit=3, session=None, log=print, now=time.time):
+                 fail_limit=3, session=None, log=print, now=time.time, orientation="landscape", size=(1920, 1080),
+                 fallback="library", procedural_kinds=("fog", "dust", "vhs")):
+        if orientation not in ("landscape", "portrait", "any"):
+            raise ValueError("orientation must be landscape|portrait|any")
+        if fallback not in ("library", "card", "procedural"):
+            raise ValueError("fallback must be library|card|procedural")
+        self.orientation, self.size, self.fallback = orientation, tuple(size), fallback
+        self.kinds, self._proc_n = tuple(procedural_kinds), 0
         self.cache_dir = Path(cache_dir)
         (self.cache_dir / "img").mkdir(parents=True, exist_ok=True)
         self.providers, self.library_dir = list(providers), Path(library_dir) if library_dir else None
@@ -321,6 +366,15 @@ class Ladder:
     # ---- download + checks
     def _fetch_image(self, url) -> Optional[Image.Image]:
         import requests
+        if url.startswith("file://"):
+            try:
+                from urllib.parse import unquote, urlparse
+                im = Image.open(unquote(urlparse(url).path))
+                im.load()
+                return im.convert("RGB")
+            except Exception as e:
+                self.stats.rej(type(e).__name__)
+                return None
         s = self.http or requests
         try:
             r = s.get(url, headers=UA, timeout=(5, 20), stream=True)
@@ -342,10 +396,19 @@ class Ladder:
 
     def _acceptable(self, im: Image.Image) -> Optional[str]:
         w, h = im.size
-        if w < self.min_width:
-            return "small"
-        if w / h < self.min_ratio:
-            return "not_landscape"
+        if self.orientation == "portrait":
+            if h < self.min_width:
+                return "small"
+            if h / w < self.min_ratio:
+                return "not_portrait"
+        elif self.orientation == "any":
+            if max(w, h) < self.min_width:
+                return "small"
+        else:
+            if w < self.min_width:
+                return "small"
+            if w / h < self.min_ratio:
+                return "not_landscape"
         a = ahash(im)
         if any(hamming(a, b) <= self.hash_dist for b in self.recent):
             return "duplicate"
@@ -385,7 +448,8 @@ class Ladder:
                 break
             self.stats.calls += 1
             try:
-                cands = p.search(q, self.candidates)
+                cands = (p.search(q, self.candidates, orientation=self.orientation)
+                         if "orientation" in inspect.signature(p.search).parameters else p.search(q, self.candidates))
                 self.fails[p.name] = 0
                 answered = True
             except ProviderError as ex:
@@ -483,7 +547,18 @@ class Ladder:
             if got:
                 path, src, credit = got
                 return Result(str(path), lvl, src, q, credit, note="tried: " + ", ".join(tried))
-        lib = self.library(topics, context_words, para_words)
+        if self.fallback == "procedural":
+            from .procedural import procedural
+            kind = self.kinds[self._proc_n % len(self.kinds)]
+            seed = self._proc_n
+            self._proc_n += 1
+            p = self.cache_dir / f"img/proc_{kind}_{self.size[0]}x{self.size[1]}_{seed}.jpg"
+            if not p.exists():
+                procedural(kind, self.size, seed).save(p, quality=90)
+            self.stats.rej("no_match")
+            return Result(str(p), 5, f"procedural:{kind}", topics[0] if topics else (kw_scene[0] if kw_scene else ""),
+                          note="tried: " + ", ".join(tried))
+        lib = self.library(topics, context_words, para_words) if self.fallback == "library" else None
         if lib:
             path, cat = lib
             return Result(str(path), 3, f"library:{cat}", topics[0] if topics else (kw_scene[0] if kw_scene else ""),
@@ -492,7 +567,7 @@ class Ladder:
         name = f"img/card_{hashlib.sha1(word.encode()).hexdigest()[:10]}.jpg"
         p = self.cache_dir / name
         if not p.exists():
-            card(word).save(p, quality=90)
+            card(word, self.size).save(p, quality=90)
         return Result(str(p), 4, "card", word, note="tried: " + ", ".join(tried))
 
 
@@ -511,7 +586,9 @@ def assign_images(plan_path: Path, script_text: str, out_dir: Path, ladder: Ladd
     t0 = time.time()
     for sc in plan["scenes"]:
         words = scene_words(plan, sc)
-        res = ladder.resolve(find_topics(words, topics), words, para_words.get(sc.get("paragraph", 0), []))
+        explicit = [norm(q) for q in sc.get("queries", []) if norm(q)]          # <<scene ...>> cues lead
+        found = [t for t in find_topics(words, topics) if t not in explicit]
+        res = ladder.resolve(explicit + found, words, para_words.get(sc.get("paragraph", 0), []))
         dest = out_dir / "images" / f"scene_{sc['id']:04d}{Path(res.path).suffix}"
         if scrim:                                       # bake the readability tint into the scene copy
             apply_scrim(Image.open(res.path), **scrim).save(dest, quality=90)
@@ -528,20 +605,25 @@ def assign_images(plan_path: Path, script_text: str, out_dir: Path, ladder: Ladd
             credits.append(f"[{sc['start']:8.1f}s] {res.credit}")
     # style pack: keep the original look, replace only the background
     orig = plan["style"]
-    base_style = {}
+    base_style, vis = {}, {}
     try:
-        import yaml
+        from .style import load_style
         sp = Path(orig)
-        if not sp.exists():
+        if not sp.exists() and (plan_path.parent / orig).exists():
             sp = plan_path.parent / orig
-        if sp.exists() and sp.suffix in (".yaml", ".yml"):
-            base_style = (yaml.safe_load(sp.read_text(encoding="utf8")) or {}).get("background", {}) or {}
+        st = load_style(str(sp))
+        base_style, vis = st.get("background", {}) or {}, st.get("visuals", {}) or {}
     except Exception:
         pass
-    bg = {"type": "image", "files": files, "ken_burns": base_style.get("ken_burns", 0.05),
-          "fade": base_style.get("fade", 0.5)}
-    if "dim" in base_style:
-        bg["dim"] = base_style["dim"]
+    motion = vis.get("motion", "ken_burns")
+    zoom = float(vis.get("zoom", base_style.get("ken_burns", 0.05))) if motion == "ken_burns" else 0.0
+    bg = {"type": "image", "files": files, "ken_burns": zoom, "fade": base_style.get("fade", 0.5)}
+    if motion == "ken_burns" and ("kb_period" in vis or "zoom" in vis or "kb_mode" in vis):
+        bg["kb_mode"] = vis.get("kb_mode", "scene")           # per-scene zoom, alternating direction
+        bg["kb_period"] = vis.get("kb_period", 8.0)
+    dim = vis.get("dim", base_style.get("dim"))
+    if dim is not None:
+        bg["dim"] = dim
     ypath = out_dir / "style_images.yaml"
     import yaml
     ypath.write_text(yaml.safe_dump({"extends": orig if not Path(orig).exists() else os.path.abspath(orig),
@@ -554,11 +636,25 @@ def assign_images(plan_path: Path, script_text: str, out_dir: Path, ladder: Ladd
                             "providers_off": ladder.stats.provider_off, "rejected": ladder.stats.rejected}
     plan_path.write_text(json.dumps(plan, indent=1), encoding="utf8")
     (out_dir / "credits.txt").write_text("\n".join(credits) + ("\n" if credits else ""), encoding="utf8")
+    uniq = list(dict.fromkeys(c.split("] ", 1)[1] for c in credits))
+    (out_dir / "attribution.txt").write_text(("Images:\n" + "\n".join(uniq) + "\n") if uniq else "", encoding="utf8")
     weak = [(s["id"], s["image"]["level_name"], s["image"]["query"]) for s in plan["scenes"] if s["image"]["level"] >= 3]
+    for sid, lvl, q in weak:
+        log(f"[ladder] warning: scene {sid} has no matching asset for {q!r}; using {lvl}")
     rep = {"scenes": len(plan["scenes"]), "levels": plan["image_ladder"]["levels"], "seconds": round(time.time() - t0, 1),
            "weak_scenes": weak, "stats": asdict(ladder.stats), "style": str(ypath)}
     (out_dir / "ladder_report.json").write_text(json.dumps(rep, indent=1))
     return rep
+
+
+def shared_cache_dir() -> Path:
+    """One cache for every video: $MONOVID_HOME/cache/visuals (default ~/.monovid/cache/visuals)."""
+    return Path(os.environ.get("MONOVID_HOME", Path.home() / ".monovid")) / "cache" / "visuals"
+
+
+def orientation_for(size: str) -> str:
+    w, h = (int(x) for x in size.lower().split("x"))
+    return "portrait" if h > w * 1.2 else ("landscape" if w > h * 1.2 else "any")
 
 
 def main(argv=None):

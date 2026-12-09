@@ -13,10 +13,11 @@ from typing import Dict, List, Optional
 
 from .data import Plan, WordsFile
 from .style import load_style
+from .text.script import strip_nonword
 
 
 def _norm(w: str) -> str:
-    return re.sub(r"[^\w']", "", w.lower())
+    return strip_nonword(w.lower(), "'")
 
 
 def sentences_of(words) -> List[dict]:
@@ -96,7 +97,7 @@ def make_plan(wf: WordsFile, style: str, *, translations: Optional[str] = None, 
             if idx < len(words):
                 s = words[idx].end + delay
                 cards.append({"kind": "vocab", "start": round(s, 3), "end": round(min(s + hold, dur), 3),
-                              "text": re.sub(r"[^\w'-]", "", words[idx].text), "meaning": meaning, "word": idx,
+                              "text": strip_nonword(words[idx].text, "'-"), "meaning": meaning, "word": idx,
                               "source": "annotation"})
         wl = {}
         wl_path = wordlist or vc.get("wordlist")
@@ -124,6 +125,13 @@ def make_plan(wf: WordsFile, style: str, *, translations: Optional[str] = None, 
     for k, c in enumerate(cards):
         c["id"] = k
 
+    for c in wf.meta.get("cues", []):                  # <<scene ...>>: explicit image query for the scene holding that word
+        if c.get("kind") == "scene" and c.get("args"):
+            i = min(int(c["index"]), len(words) - 1)
+            for sc in scenes:
+                if sc["first_word"] <= i <= sc["last_word"]:
+                    sc.setdefault("queries", []).append(c["args"])
+                    break
     sents = sentences_of(words)
     warns: List[str] = []
     if translations:
@@ -139,4 +147,4 @@ def make_plan(wf: WordsFile, style: str, *, translations: Optional[str] = None, 
     w, h = st.size()
     return Plan(style=style, size=size or f"{w}x{h}", fps=fps or int(st.get("fps", 30)), duration=dur,
                 audio=audio or wf.audio, words=words, scenes=scenes, cards=cards, sentences=sents, warnings=warns,
-                meta={"aligner": wf.aligner, "coverage": wf.coverage})
+                meta={"aligner": wf.aligner, "coverage": wf.coverage, "cues": wf.meta.get("cues", [])})

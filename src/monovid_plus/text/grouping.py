@@ -15,7 +15,10 @@ _WEAK = ",;:\u2014\u2013-"
 _CLOSERS = "\"'\u201d\u2019)]}\u00bb"
 FUNCTION_WORDS = {"a", "an", "the", "of", "to", "in", "on", "at", "for", "and", "but", "or", "with", "by",
                   "from", "as", "my", "your", "his", "her", "our", "their", "that", "this", "is", "are", "was",
-                  "so", "if", "than", "into", "about"}
+                  "so", "if", "than", "into", "about",
+                  # Hindi postpositions / conjunctions: the phrase continues on the next page
+                  "\u0915\u093e", "\u0915\u0940", "\u0915\u0947", "\u092e\u0947\u0902", "\u092a\u0930", "\u0938\u0947",
+                  "\u0915\u094b", "\u0928\u0947", "\u0914\u0930", "\u0915\u093f", "\u092f\u093e"}
 
 PRESETS = {
     "phrase": dict(max_words=7, max_chars=44, max_duration=4.5, break_gap=0.6),

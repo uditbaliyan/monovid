@@ -78,6 +78,42 @@ def _tight_kw(a):
                 lead=a.lead, tail=a.tail, speed=a.speed, fade=a.fade_ms / 1000.0)
 
 
+def _visual_args(p, flag=False):
+    if flag:
+        p.add_argument("--visuals", action="store_true", help="fetch a picture per scene (see `mvp visuals`) before rendering")
+    p.add_argument("--providers", help="comma list: pexels,pixabay,openverse,wikimedia,folder:/path (default: style visuals.providers)")
+    p.add_argument("--library", help="offline category library (see monovid_plus.make_library)")
+    p.add_argument("--fallback", choices=["library", "procedural", "card"], help="when nothing matches (default: style visuals.fallback, else library)")
+    p.add_argument("--orientation", choices=["auto", "landscape", "portrait", "any"], default="auto")
+    p.add_argument("--license", default="pd", choices=["pd", "attribution"])
+    p.add_argument("--visual-cache", help="default: ~/.monovid/cache/visuals (shared by every video)")
+    p.add_argument("--max-calls", type=int, default=400)
+
+
+def _run_visuals(plan_path, script_path, out_dir, a):
+    """Fill scene backgrounds in plan_path (rewritten in place) and generate attribution.txt in out_dir."""
+    from . import imageladder as IL
+    from .style import load_style
+    pl = json.loads(Path(plan_path).read_text(encoding="utf-8"))
+    vis = {}
+    try:
+        vis = load_style(pl["style"]).get("visuals", {}) or {}
+    except FileNotFoundError:
+        pass
+    names = (a.providers.split(",") if a.providers else list(vis.get("providers", ["openverse", "wikimedia"])))
+    names = [n for n in names if n not in ("local_library",)]
+    orient = IL.orientation_for(pl["size"]) if a.orientation == "auto" else a.orientation
+    w, h = (int(x) for x in pl["size"].lower().split("x"))
+    lad = IL.Ladder(a.visual_cache or IL.shared_cache_dir(), IL.make_providers(names, a.license, log=_log),
+                    a.library or vis.get("library"), orientation=orient, size=(w, h), max_calls=a.max_calls,
+                    min_width=1280 if orient != "portrait" else 1080,
+                    fallback=a.fallback or vis.get("fallback", "library"),
+                    procedural_kinds=tuple(vis.get("procedural", ("fog", "dust", "vhs"))), log=_log)
+    rep = IL.assign_images(Path(plan_path), Path(script_path).read_text(encoding="utf-8"), Path(out_dir), lad, log=_log)
+    _log("visuals:", rep["levels"], f"-> {out_dir}/attribution.txt (paste it into the video description)")
+    return rep
+
+
 def _plan_args(p):
     p.add_argument("--style", default="podcast_green", help="built-in name or path to a .yaml (see `mvp styles`)")
     p.add_argument("--translations", help="JSON: list in sentence order, or dict by sentence index/text")
@@ -92,11 +128,12 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("styles", help="list built-in style packs")
     p = sub.add_parser("doctor", help="check ffmpeg, encoders, fonts, libraqm, optional aligners")
+    p.add_argument("--hindi", action="store_true", help="make libraqm and a Devanagari font REQUIRED (exit code 1 if missing)")
     p = sub.add_parser("verify", help="verify a rendered mp4 (codec, size, fps, duration, full decode)")
     p.add_argument("video"); p.add_argument("--plan", help="scene_plan.json to take size/fps/duration from")
     p.add_argument("--size"); p.add_argument("--fps", type=float); p.add_argument("--duration", type=float)
     p = sub.add_parser("parse", help="show words, speakers, vocabulary, cards")
-    p.add_argument("script")
+    p.add_argument("script"); p.add_argument("--digits", default="keep", choices=["keep", "devanagari", "western"])
     p = sub.add_parser("sentences", help="write a translations.json skeleton for a script")
     p.add_argument("script")
     p.add_argument("-o", "--output", default="translations.json")
@@ -104,6 +141,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("align", help="script + audio -> words.json (cached)")
     p.add_argument("script"); p.add_argument("audio")
     p.add_argument("-o", "--output", default="words.json")
+    p.add_argument("--digits", default="keep", choices=["keep", "devanagari", "western"], help="digit script for the whole script")
     _align_args(p)
 
     p = sub.add_parser("tighten", help="cut dead air from the narration; writes new audio + remapped words.json")
@@ -118,6 +156,11 @@ def main(argv=None) -> int:
     p.add_argument("words")
     p.add_argument("-o", "--output", default="scene_plan.json")
     _plan_args(p)
+
+    p = sub.add_parser("visuals", help="one picture per scene: providers -> cache -> offline library -> procedural; writes attribution.txt")
+    p.add_argument("plan"); p.add_argument("--script", required=True)
+    p.add_argument("--out", default="build_visuals"); p.add_argument("-o", "--output", help="write the updated plan here (default: rewrite in place)")
+    _visual_args(p)
 
     p = sub.add_parser("preview", help="render ONE frame as PNG")
     p.add_argument("plan"); p.add_argument("--at", type=float, default=1.0)
@@ -154,9 +197,34 @@ def main(argv=None) -> int:
     p.add_argument("--workers", type=int, help="parallel frame workers (default: CPU cores - 1, max 6)")
     p.add_argument("--preview-only", action="store_true", help="write preview.png instead of the video")
     p.add_argument("--wordlist-known", help="known-words text file for the report")
+    p.add_argument("--digits", default="keep", choices=["keep", "devanagari", "western"], help="digit script for the whole script")
     p.add_argument("--tighten", action="store_true", help="cut dead air first (see `mvp tighten`), then build from the tightened audio")
     _tight_args(p)
+    _visual_args(p, flag=True)
     _align_args(p); _plan_args(p)
+
+    p = sub.add_parser("shorts", help="vertical 9:16 Shorts: native (A), cut from a long video (B), or a series (C)")
+    p.add_argument("script", nargs="?", help="script.txt (modes A / C, or B when --count is given)")
+    p.add_argument("voice", nargs="?", help="narration audio for the script")
+    p.add_argument("--from", dest="source", help="mode B: an existing scene_plan.json or words.json")
+    p.add_argument("--audio", help="audio file (default: the one stored in --from)")
+    p.add_argument("--count", type=int, help="mode B: how many clips to cut (default 5 with --from)")
+    p.add_argument("--target", default="25-55", help="mode B: clip length range in seconds, e.g. 25-55 (max 180)")
+    p.add_argument("--series", type=int, default=0, help="mode C: split into N parts at sentence ends, 'Part n/N'")
+    p.add_argument("--part-label", default="Part {n}/{N}", help='label template, e.g. "भाग {n}/{N}"')
+    p.add_argument("--lang", choices=["auto", "en", "hi"], default="auto", help="hook / pronoun lexicon")
+    p.add_argument("--hooks", help="text file, one extra hook opener per line")
+    p.add_argument("--tags", default="", help="extra hashtags for the manifest, space separated")
+    p.add_argument("--out-dir", default="shorts")
+    p.add_argument("--slug", help="file name stem (default from the input name)")
+    p.add_argument("--crf", type=int, default=26)
+    p.add_argument("--workers", type=int)
+    p.add_argument("--cover", action="store_true", help="also write a 2160x3840 cover frame per short")
+    p.add_argument("--dry-run", action="store_true", help="show the picked windows and the ffmpeg commands, render nothing")
+    p.add_argument("--digits", default="keep", choices=["keep", "devanagari", "western"])
+    p.add_argument("--style", help="built-in name or .yaml; its `shorts:` block sets the layout (default: the plan's style, or shorts_pop)")
+    p.add_argument("--translations"); p.add_argument("--wordlist")
+    _align_args(p)
 
     a = ap.parse_args(argv)
     try:
@@ -171,7 +239,7 @@ def _run(a) -> int:
         print("\n".join(list_styles()))
     elif a.cmd == "doctor":
         from .doctor import format_doctor, run_doctor
-        checks = run_doctor()
+        checks = run_doctor(hindi=a.hindi)
         print(format_doctor(checks))
         return 1 if any(c.status == "fail" and c.required for c in checks) else 0
     elif a.cmd == "verify":
@@ -188,7 +256,7 @@ def _run(a) -> int:
             print(f"{k}: {v}")
         _log("verification passed")
     elif a.cmd == "parse":
-        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"), a.digits)
         print(f"{len(ps.words)} words, {ps.paragraph[-1] + 1 if ps.words else 0} paragraphs, {ps.sentence[-1] + 1 if ps.words else 0} sentences")
         print("speakers:", sorted({s for s in ps.speaker if s}) or "-")
         print("vocab:", {ps.words[k]: v for k, v in ps.vocab.items()} or "-")
@@ -202,7 +270,7 @@ def _run(a) -> int:
         Path(a.output).write_text(json.dumps({s["text"]: "" for s in sents}, ensure_ascii=False, indent=1), encoding="utf-8")
         _log(f"{len(sents)} sentences -> {a.output} (fill in the translations, keep the keys)")
     elif a.cmd == "align":
-        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"), a.digits)
         _do_align(a, ps, a.audio, a.output)
         _log(f"-> {a.output}")
     elif a.cmd == "tighten":
@@ -255,10 +323,19 @@ def _run(a) -> int:
             Path(a.output).write_text(md, encoding="utf-8")
         else:
             print(md)
+    elif a.cmd == "visuals":
+        import shutil
+        target = Path(a.output) if a.output else Path(a.plan)
+        if a.output:
+            shutil.copyfile(a.plan, target)
+        _run_visuals(target, a.script, a.out, a)
+        _log(f"plan -> {target} (render it with `mvp render {target}`)")
+    elif a.cmd == "shorts":
+        return _run_shorts(a)
     elif a.cmd == "build":
         out = Path(a.output)
         stem = out.with_suffix("")
-        ps = parse_script(Path(a.script).read_text(encoding="utf-8"))
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"), a.digits)
         if not ps.words:
             raise ValueError("script is empty")
         wf = _do_align(a, ps, a.audio, str(stem) + "_words.json")
@@ -274,6 +351,9 @@ def _run(a) -> int:
         plan.save(str(stem) + "_plan.json")
         for w in plan.warnings:
             _log("warning:", w)
+        if a.visuals:
+            _run_visuals(str(stem) + "_plan.json", a.script, str(stem) + "_visuals", a)
+            plan = Plan.load(str(stem) + "_plan.json")
         from .render import load_env, preview, render_video
         from . import report as rp
         env = load_env(plan, a.cache_dir)
@@ -287,6 +367,53 @@ def _run(a) -> int:
             print()
             _log(f"done -> {out}")
             _verify_after(plan, out)
+    return 0
+
+
+def _run_shorts(a) -> int:
+    from . import shorts as sh
+    if a.source:
+        src = Path(a.source)
+        data = json.loads(src.read_text(encoding="utf-8"))
+        audio = str(Path(a.audio).resolve()) if a.audio else None
+        if "scenes" in data:
+            plan = Plan.load(src)
+            if audio:
+                plan.audio = audio
+            if a.style:
+                plan.style = a.style
+        else:
+            plan = make_plan(WordsFile.load(src), a.style or "shorts_pop", translations=a.translations,
+                             wordlist=a.wordlist, audio=audio)
+        slug = a.slug or src.stem
+    else:
+        if not (a.script and a.voice):
+            raise ValueError("give script.txt and the narration audio, or --from scene_plan.json / words.json")
+        Path(a.out_dir).mkdir(parents=True, exist_ok=True)
+        ps = parse_script(Path(a.script).read_text(encoding="utf-8"), a.digits)
+        if not ps.words:
+            raise ValueError("script is empty")
+        slug = a.slug or Path(a.script).stem
+        wf = _do_align(a, ps, a.voice, str(Path(a.out_dir) / slug) + "_words.json")
+        plan = make_plan(wf, a.style or "shorts_pop", translations=a.translations, wordlist=a.wordlist,
+                         audio=str(Path(a.voice).resolve()))
+    mode = "C" if a.series else ("B" if (a.source or a.count) else "A")
+    try:
+        lo, hi = (float(x) for x in a.target.split("-"))
+    except ValueError:
+        raise ValueError(f"--target must look like 25-55, got {a.target!r}")
+    hooks = [l.strip() for l in Path(a.hooks).read_text(encoding="utf-8").splitlines() if l.strip()] if a.hooks else None
+    wins = sh.plan_windows(plan, mode=mode, count=a.count or 5, target=(lo, hi), series=a.series,
+                           lang=None if a.lang == "auto" else a.lang, hooks=hooks)
+    _log(f"mode {mode}: {len(wins)} short(s)")
+    for k, w in enumerate(wins, 1):
+        _log(f"  {k}. {w.start:.1f}-{w.end:.1f}s ({w.duration:.1f}s) score {w.score} | {w.hook_text}")
+    man = sh.render_shorts(plan, wins, a.out_dir, slug=sh.slugify(slug), mode=mode, style_name=plan.style,
+                           tags=a.tags.split(), part_label=a.part_label, crf=a.crf, workers=a.workers, cover=a.cover,
+                           dry_run=a.dry_run, progress=_progress, log=_log)
+    if not a.dry_run:
+        print()
+        _log(f"{len(man)} short(s) -> {a.out_dir}/ (manifest: shorts_manifest.json)")
     return 0
 
 

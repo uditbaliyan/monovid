@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.monovid_cache/
+.pytest_cache/
+*.mp4
+voice*.wav

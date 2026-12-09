@@ -25,6 +25,7 @@ from monovid.timeline import fill_missing
 from .analysis import Envelope, compute_envelope, speech_segments
 from .data import WordsFile, WordTiming
 from .parser2 import Parsed
+from .text.script import graphemes, strip_nonword
 
 
 class AlignmentError(RuntimeError):
@@ -32,11 +33,11 @@ class AlignmentError(RuntimeError):
 
 
 def _weight(w: str) -> float:
-    letters = re.sub(r"[^\w]", "", w)
+    letters = strip_nonword(w, "")
     if not letters:
         return 0.3
     vowels = len(re.findall(r"[aeiouyAEIOUY]+", letters))
-    return max(1.0, vowels) + 0.15 * len(letters) if letters.isascii() else 0.6 * len(letters)
+    return max(1.0, vowels) + 0.15 * len(letters) if letters.isascii() else 0.6 * len(graphemes(letters))
 
 
 class VadAligner:
